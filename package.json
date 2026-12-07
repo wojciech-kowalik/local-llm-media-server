@@ -2,7 +2,7 @@
   "name": "local-llm-media-server",
   "private": true,
   "scripts": {
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.0",
