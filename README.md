@@ -35,6 +35,10 @@ Dev UI: `pnpm dev` (port 5173, API proxied to `BACKEND_URL`, default `http://127
 so the dashboard can be shown and developed on any machine. `/v1/audio/transcriptions` and `/v1/images/generations` work and return canned results.
 Sample history and log lines are created on first start in `backend/.devdata/` (gitignored; delete it to re-seed).
 
+Shortcut: `make setup` once, then `make dev` starts the dev backend (http://localhost:8780) and the Vite dev server with hot reload
+(http://localhost:5173) together; Ctrl+C stops both. Other targets: `make backend`, `make frontend`, `make build`, `make stop` (run `make help`).
+Use Node 24 (the Makefile starts Vite through `node_modules/.bin`, so it takes the first `node` on your `PATH`). Without make:
+
 ```bash
 # once: a venv without the Linux-only nvidia-* wheels
 cd backend
