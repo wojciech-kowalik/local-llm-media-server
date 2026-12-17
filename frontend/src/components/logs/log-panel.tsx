@@ -29,9 +29,14 @@ export function LogPanel() {
   }, [shown, logName])
 
   return (
-    <div>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <Tabs value={logName} onValueChange={(v) => { stick.current = true; setLogName(v as LogName) }}>
+    <div className="max-md:flex max-md:flex-col max-md:gap-2">
+      {/* phones: the row is dissolved (`contents`) so the tab bar can stick to the page instead of to the row */}
+      <div className="mb-2 flex flex-wrap items-center gap-2 max-md:contents md:sticky md:top-(--pinned-h) md:z-20 md:-mx-3 md:bg-muted/95 md:px-3 md:py-1 md:backdrop-blur">
+        <Tabs
+          className="max-md:sticky max-md:top-[49px] max-md:z-20 max-md:-mx-3 max-md:bg-muted/95 max-md:px-3 max-md:py-1 max-md:backdrop-blur"
+          value={logName}
+          onValueChange={(v) => { stick.current = true; setLogName(v as LogName) }}
+        >
           <TabsList>
             {(["whisper", "server", "comfyui"] as const).map((n) => {
               const Icon = { whisper: AudioLines, server: Server, comfyui: Image }[n]
