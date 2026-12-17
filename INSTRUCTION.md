@@ -105,7 +105,8 @@ and read the logs; `MEDIA_HOST=127.0.0.1` limits it to this machine.
 
 | Symptom | What to check |
 |---|---|
-| `401 invalid or missing API key` | `MEDIA_API_KEY` is set: send the `Authorization: Bearer <key>` header |
+| `401 invalid or missing API key` | `MEDIA_API_KEY` is set: send the `Authorization: Bearer <key>` header (the `Bearer ` scheme is required) |
+| `429 too many failed attempts` | 10 wrong keys within a minute from your IP: wait for `Retry-After` seconds, then use the correct key |
 | Connection refused | `systemctl --user status local-llm-media-server`, `logs/server.log` |
 | `502` on an image | `logs/comfyui.log` (ComfyUI did not start or crashed) |
 | `504` on an image | generation over `IMAGE_TIMEOUT` (600 s) or slow ComfyUI start |
