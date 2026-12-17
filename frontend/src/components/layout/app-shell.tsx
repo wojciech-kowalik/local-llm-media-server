@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 
 interface Props {
   header: ReactNode
@@ -10,13 +10,25 @@ interface Props {
 
 /** Page layout: header, summary cards, VRAM bar and main menu are pinned together; only the content scrolls. */
 export function AppShell({ header, summary, actions, menu, children }: Props) {
+  // md and up the pinned block's height is exposed as --pinned-h so sticky sub-tab bars can sit right below it.
+  const root = useRef<HTMLDivElement>(null)
+  const pinned = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = pinned.current, host = root.current
+    if (!el || !host || typeof ResizeObserver === "undefined") return
+    const set = () => host.style.setProperty("--pinned-h", `${el.offsetHeight}px`)
+    set()
+    const ro = new ResizeObserver(set)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   // md and up: header, cards, VRAM bar and menu are one pinned block.
   // On phones the order is header, menu, then the cards (Status tab) or the content.
   // Below md that block would fill the screen, so it is dissolved (`contents`): header, cards and VRAM bar scroll away
   // and only the Status / History / Logs menu stays pinned, so every tab is always one tap away.
   return (
-    <div className="min-h-screen bg-muted/30 max-md:flex max-md:flex-col max-md:pt-[env(safe-area-inset-top)]">
-      <div className="bg-background/95 backdrop-blur max-md:contents md:sticky md:top-0 md:z-30 md:border-b">
+    <div ref={root} className="min-h-screen bg-muted/30 max-md:flex max-md:flex-col max-md:pt-[env(safe-area-inset-top)]">
+      <div ref={pinned} className="bg-background/95 backdrop-blur max-md:contents md:sticky md:top-0 md:z-30 md:border-b">
         <div className="mx-auto max-w-[1800px] md:px-6 max-md:contents">
           <div className="px-3 max-md:order-1 md:px-0">{header}</div>
           {summary && <div className="px-3 max-md:order-3 md:px-0">{summary}</div>}

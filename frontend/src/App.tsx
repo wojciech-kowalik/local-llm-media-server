@@ -20,7 +20,7 @@ function Dashboard() {
   const showStatus = tab === "status" || !mobile
   return (
     <AppShell header={<AppHeader />} summary={showStatus ? <StatusCards /> : null} actions={showStatus ? <FreeVramCard /> : null} menu={<MainTabs />}>
-      {tab !== "status" && <Card size="sm"><CardContent>{tab === "history" ? <HistoryPanel /> : <LogPanel />}</CardContent></Card>}
+      {tab !== "status" && <Card size="sm" className="overflow-clip"><CardContent>{tab === "history" ? <HistoryPanel /> : <LogPanel />}</CardContent></Card>}
     </AppShell>
   )
 }
