@@ -32,6 +32,7 @@ Two path-filtered GitHub workflows. `backend_tests.yml` installs `requirements.t
 - **Events:** services publish `RequestFinished` on `EventBus`; `StatsCollector` and `HistoryStore` subscribe. History is persisted as lines in `logs/*.log` and rebuilt from them on startup, so changing a log line format breaks restore (see the codecs in `core/history.py`).
 - **Errors:** services raise `ServiceError(status, detail, headers)` and `app.py` turns it into the HTTP response, so services stay free of FastAPI.
 - **ComfyUI:** `comfy/process.py` starts/stops the subprocess, `client.py` is the HTTP client (queue prompt, poll history, fetch PNG), `workflows.py` builds graphs per model family (`workflows_flux.json` is the FLUX template; SDXL graphs are built in code). Unknown model names fall back to `flux`.
+- **Version:** `vite.config.ts` computes `__APP_VERSION__` at build time as semver from the Conventional Commits history plus the short sha (`0.9.0+abc1234`): a breaking change (`!` or `BREAKING CHANGE:`) bumps major, `feat` minor, every other type (`fix`, `docs`, `test`, `ci`, `chore`, ...) patch. So commit types decide the version. The header shows `vX.Y.Z` next to the LLMS name (tooltip has the sha).
 - **Frontend:** `src/api/` is a typed client with no React, `src/context/` holds auth/status/UI state, `src/hooks/` the polling hooks, `src/components/` the UI (`ui/` is shadcn).
   The dev server proxies only the paths listed in `apiPaths` in `vite.config.ts` (`/status /unload /logs /v1 /health`); add any new backend route prefix there. Coverage excludes `components/ui/`, `main.tsx` and test helpers.
 
@@ -39,6 +40,7 @@ Two path-filtered GitHub workflows. `backend_tests.yml` installs `requirements.t
 
 - Commit messages are checked by commitlint (Conventional Commits): `type(scope): short subject`, e.g. `feat(vram): show idle unload countdown`. Types: `feat fix docs style refactor perf test build ci chore revert`.
 - Do not commit or push unless explicitly asked.
+- `main` rejects direct pushes (repository rules): for every change, create a new branch (`git checkout -b <type>/<short-name>`, e.g. `feat/app-version`), push it with `-u` and open a PR against `main` with `gh pr create`. Do not push to `main`.
 - `.env`, `backend/logs/`, `__pycache__/` and `*.pyc` are gitignored; only `.env.example` is tracked.
 - `av` is pinned to 16.1.0 in `requirements.txt` (newer versions break faster-whisper).
 - Tests must not touch a GPU or the network: `test_comfy.py` mocks `httpx`, `test_api.py` fakes the Whisper engine.
