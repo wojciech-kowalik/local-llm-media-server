@@ -3,7 +3,7 @@
 Short name: **LLMS** (local-llm-media-server). The dashboard header shows `LLMS`.
 
 One server, OpenAI-compatible API: speech recognition (Whisper large-v3) and image generation (ComfyUI: FLUX, Juggernaut XL, RealVisXL).
-API reference, all settings and the Hermes configuration: `README.md`.
+API reference and all settings: `README.md`. Hermes configuration: the Hermes agent section below.
 
 - Address: `http://192.168.5.73:8780/v1` (from this machine also `http://localhost:8780/v1`)
 - Authentication: off by default. To require a key set `MEDIA_API_KEY` in `~/local-llm-media-server/backend/.env`, restart, and send `Authorization: Bearer <key>` (add it to the `curl` examples below).
@@ -65,6 +65,34 @@ c = OpenAI(base_url="http://192.168.5.73:8780/v1", api_key="none")      # any no
 c.audio.transcriptions.create(model="whisper-1", file=open("recording.wav", "rb"), language="pl")
 c.images.generate(model="flux", prompt="red fox in snow", extra_body={"seed": 42})
 ```
+
+## Hermes agent (not tested with Hermes itself; check after deployment)
+
+`~/.hermes/.env`:
+
+```bash
+STT_OPENAI_BASE_URL=http://192.168.5.73:8780/v1
+VOICE_TOOLS_OPENAI_KEY=none      # the real MEDIA_API_KEY if auth is on
+MEDIA_API_KEY=none
+```
+
+`~/.hermes/config.yaml`:
+
+```yaml
+stt:
+  enabled: true
+  provider: "openai"             # not "local"
+  language: "pl"
+  openai: {model: "whisper-1", timeout: 120, max_retries: 1}
+image_gen:
+  provider: "openai"
+  openai:
+    base_url: "http://192.168.5.73:8780/v1"
+    key_env: "MEDIA_API_KEY"
+    model: "flux"                # flux | juggernaut | realvis
+```
+
+Notes: prefer `flux` (Hermes asks for 1536x1024; SDXL models suit about 1024x1024). Hermes cannot pass `seed`/`steps`/`cfg`/`negative_prompt`. A FLUX image takes 60-80 s, so allow for that in tool timeouts; the first recording after a pause is slower because Whisper reloads.
 
 ## Logs
 
