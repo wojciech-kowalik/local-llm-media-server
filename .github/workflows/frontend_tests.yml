@@ -2,9 +2,9 @@ name: Frontend tests
 
 on:
   push:
-    paths: ["frontend/**", ".github/workflows/frontend_tests.yml"]
+    paths: ["frontend/**", ".github/workflows/frontend_tests.yml", ".github/scripts/**"]
   pull_request:
-    paths: ["frontend/**", ".github/workflows/frontend_tests.yml"]
+    paths: ["frontend/**", ".github/workflows/frontend_tests.yml", ".github/scripts/**"]
 
 permissions:
   contents: write      # lets the badge step commit the status badge

@@ -4,10 +4,10 @@
 
 # LLMS (local-llm-media-server)
 
-[![Backend tests](.github/badges/backend.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/backend_tests.yml)
-[![Backend coverage](.github/badges/coverage.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/backend_tests.yml)
-[![Frontend tests](.github/badges/frontend.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
-[![Frontend coverage](.github/badges/frontend-coverage.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
+[![Backend tests](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/backend.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/backend_tests.yml)
+[![Backend coverage](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/coverage.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/backend_tests.yml)
+[![Frontend tests](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/frontend.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
+[![Frontend coverage](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/frontend-coverage.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
 
 > Short name: **LLMS** (local-llm-media-server). The dashboard header shows `LLMS`.
 
