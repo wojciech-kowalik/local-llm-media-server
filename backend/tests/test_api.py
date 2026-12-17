@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from fastapi.testclient import TestClient
 
 from media_server.app import create_app
-from media_server.config import Settings
+from media_server.config import Settings, exposure_error
 from media_server.core.errors import ServiceError
 from media_server.core.gpu import GpuCoordinator, GpuResource
 from media_server.core.history import image_history
@@ -100,6 +100,27 @@ class SettingsTests(unittest.TestCase):
     def test_derived_paths(self):
         s = Settings(root=Path("/x/backend"), comfy_port=1234)
         self.assertEqual((s.comfy_url, s.log_dir, s.out_dir), ("http://127.0.0.1:1234", Path("/x/backend/logs"), Path("/x/backend/output")))
+
+
+class ExposureTests(unittest.TestCase):
+    def test_open_network_bind_is_refused(self):
+        for host in ("0.0.0.0", "192.168.1.5", "::", "myhost.lan"):
+            self.assertIn("MEDIA_API_KEY", exposure_error(Settings(host=host)) or "", host)
+
+    def test_allowed_combinations(self):
+        for host in ("127.0.0.1", "127.0.0.2", "localhost", "::1"):
+            self.assertIsNone(exposure_error(Settings(host=host)), host)
+        self.assertIsNone(exposure_error(Settings(host="0.0.0.0", api_key="k")))
+        self.assertIsNone(exposure_error(Settings(host="0.0.0.0", allow_no_auth=True)))
+
+    def test_allow_no_auth_env(self):
+        old = os.environ.get("MEDIA_ALLOW_NO_AUTH")
+        os.environ["MEDIA_ALLOW_NO_AUTH"] = "1"
+        try:
+            self.assertTrue(Settings.from_env().allow_no_auth)
+        finally:
+            os.environ.pop("MEDIA_ALLOW_NO_AUTH") if old is None else os.environ.__setitem__("MEDIA_ALLOW_NO_AUTH", old)
+        self.assertFalse(Settings().allow_no_auth)
 
 
 class HistoryPersistenceTests(unittest.TestCase):

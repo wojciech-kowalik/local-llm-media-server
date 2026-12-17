@@ -1,4 +1,5 @@
 """Configuration: one immutable Settings object read from the environment (Singleton via get_settings)."""
+import ipaddress
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,6 +18,7 @@ class Settings:
     host: str = "0.0.0.0"
     port: int = 8780
     api_key: str = ""
+    allow_no_auth: bool = False            # True = start without an API key even on a non-loopback host
 
     whisper_model: str = "large-v3"
     whisper_device: str = "auto"           # auto | cuda | cpu
@@ -42,6 +44,7 @@ class Settings:
         return cls(
             host=_env("MEDIA_HOST", cls.host), port=int(_env("MEDIA_PORT", str(cls.port))),
             api_key=_env("MEDIA_API_KEY", ""),
+            allow_no_auth=_env("MEDIA_ALLOW_NO_AUTH", "0") == "1",
             whisper_model=_env("WHISPER_MODEL", cls.whisper_model),
             whisper_device=_env("WHISPER_DEVICE", cls.whisper_device),
             whisper_device_index=int(_env("WHISPER_DEVICE_INDEX", "0")),
@@ -83,6 +86,24 @@ class Settings:
     def ensure_dirs(self) -> None:
         self.log_dir.mkdir(exist_ok=True)
         self.out_dir.mkdir(exist_ok=True)
+
+
+def is_loopback(host: str) -> bool:
+    """True for localhost and any loopback IP (127.0.0.0/8, ::1). Other host names count as non-loopback."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def exposure_error(s: Settings) -> str | None:
+    """Message when the server would be open to the network without auth, else None."""
+    if s.api_key or s.allow_no_auth or is_loopback(s.host):
+        return None
+    return (f"refusing to start: MEDIA_API_KEY is empty and MEDIA_HOST={s.host} is reachable from the network. "
+            "Set MEDIA_API_KEY, bind to 127.0.0.1 (MEDIA_HOST=127.0.0.1), or set MEDIA_ALLOW_NO_AUTH=1 to run open.")
 
 
 @lru_cache(maxsize=1)
