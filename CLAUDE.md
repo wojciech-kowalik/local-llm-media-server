@@ -32,6 +32,7 @@ Two path-filtered GitHub workflows. `backend_tests.yml` installs `requirements.t
 - **Events:** services publish `RequestFinished` on `EventBus`; `StatsCollector` and `HistoryStore` subscribe. History is persisted as lines in `logs/*.log` and rebuilt from them on startup, so changing a log line format breaks restore (see the codecs in `core/history.py`).
 - **Errors:** services raise `ServiceError(status, detail, headers)` and `app.py` turns it into the HTTP response, so services stay free of FastAPI.
 - **ComfyUI:** `comfy/process.py` starts/stops the subprocess, `client.py` is the HTTP client (queue prompt, poll history, fetch PNG), `workflows.py` builds graphs per model family (`workflows_flux.json` is the FLUX template; SDXL graphs are built in code). Unknown model names fall back to `flux`.
+- **Version:** `vite.config.ts` computes `__APP_VERSION__` at build time as `<major.minor from package.json>.<git commit count>+<sha>`, so every commit has its own version; the header shows `v0.1.N` next to the LLMS name (tooltip has the sha). Bump major.minor in `frontend/package.json` by hand.
 - **Frontend:** `src/api/` is a typed client with no React, `src/context/` holds auth/status/UI state, `src/hooks/` the polling hooks, `src/components/` the UI (`ui/` is shadcn).
   The dev server proxies only the paths listed in `apiPaths` in `vite.config.ts` (`/status /unload /logs /v1 /health`); add any new backend route prefix there. Coverage excludes `components/ui/`, `main.tsx` and test helpers.
 
