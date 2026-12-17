@@ -101,7 +101,7 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | POST | `/unload` | `{"target": "all\|whisper\|comfyui\|comfyui_stop"}`; `409` while busy |
 | GET | `/health` | `{"status":"ok"}`, no key needed |
 
-With auth on, a missing or wrong key gives `401 {"detail": "invalid or missing API key"}`.
+With auth on, only `Authorization: Bearer <key>` is accepted (the scheme is case-insensitive; a bare key or `Basic ...` is rejected). A missing or wrong key gives `401 {"detail": "invalid or missing API key"}` with `WWW-Authenticate: Bearer`. After 10 failed attempts within 60 s a client IP gets `429` with `Retry-After` (even with the right key) until the window passes; each failure is logged as a warning.
 
 **Transcriptions** fields: `file` (required), `language` (auto by default), `prompt`, `temperature` (0),
 `response_format` = `json` (default) | `text` | `srt` | `vtt` | `verbose_json`; `model` is ignored. Bad audio gives `400`, a file over the upload limit `413`.
@@ -137,7 +137,33 @@ Code layout: see `frontend/README.md` and `backend/README.md`.
 ## Security
 
 With auth off and `MEDIA_HOST=0.0.0.0` (the default) anyone on the network can transcribe, generate images, read the logs
-(they contain recording text) and unload models. Set `MEDIA_API_KEY` or `MEDIA_HOST=127.0.0.1` to restrict it. There is no TLS.
+(they contain recording text) and unload models. Set `MEDIA_API_KEY` or `MEDIA_HOST=127.0.0.1` to restrict it.
+
+There is no TLS, so the key travels in clear text. If the server is reachable beyond a trusted LAN, put a reverse proxy with TLS in front and bind the server to `MEDIA_HOST=127.0.0.1`. Caddy (automatic certificates for a public name, or `tls internal` for a LAN):
+
+```
+llms.example.com {
+    reverse_proxy 127.0.0.1:8780
+}
+```
+
+nginx (certificate paths are yours; `client_max_body_size` must be at least `MEDIA_MAX_UPLOAD_MB`, default 50):
+
+```
+server {
+    listen 443 ssl;
+    server_name llms.example.com;
+    ssl_certificate     /etc/ssl/llms.crt;
+    ssl_certificate_key /etc/ssl/llms.key;
+    client_max_body_size 50m;
+    location / {
+        proxy_pass http://127.0.0.1:8780;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+Behind a proxy every request comes from the proxy's address, so the failed-attempt throttle counts all clients together there.
 
 ## Logs and tests
 

@@ -200,6 +200,81 @@ class AuthTests(ApiTestBase):
         files = {"file": ("a.wav", b"123", "audio/wav")}
         self.assertEqual(self.client.post("/v1/audio/transcriptions", files=files).status_code, 401)
 
+    def test_401_asks_for_a_bearer_token(self):
+        r = self.client.get("/status")
+        self.assertEqual((r.status_code, r.headers["www-authenticate"]), (401, "Bearer"))
+
+    def test_scheme_is_required_and_case_insensitive(self):
+        for value in ("s3cret", "Basic s3cret", "Token s3cret", "Bearers3cret", "Bearer", ""):
+            r = self.client.get("/status", headers={"Authorization": value})
+            self.assertEqual(r.status_code, 401, value)
+        for value in ("bearer s3cret", "BEARER s3cret", "Bearer s3cret "):
+            self.assertEqual(self.client.get("/status", headers={"Authorization": value}).status_code, 200, value)
+
+    def test_non_ascii_token_is_a_401_not_a_500(self):
+        r = self.client.get("/status", headers={"Authorization": "Bearer zażółć".encode("utf-8")})
+        self.assertEqual(r.status_code, 401)
+
+
+class AuthThrottleTests(ApiTestBase):
+    API_KEY = "s3cret"
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1000.0
+        self.c.auth._clock = lambda: self.now
+        self.bad = {"Authorization": "Bearer wrong"}
+        self.good = {"Authorization": "Bearer s3cret"}
+
+    def fail(self, n):
+        return [self.client.get("/status", headers=self.bad).status_code for _ in range(n)]
+
+    def test_ten_failures_then_429_with_retry_after(self):
+        self.assertEqual(self.fail(10), [401] * 10)
+        r = self.client.get("/status", headers=self.bad)
+        self.assertEqual(r.status_code, 429)
+        self.assertGreaterEqual(int(r.headers["retry-after"]), 1)
+
+    def test_blocked_client_is_refused_even_with_the_right_key(self):
+        self.fail(11)
+        self.assertEqual(self.client.get("/status", headers=self.good).status_code, 429)
+
+    def test_block_lifts_after_the_window(self):
+        self.fail(11)
+        self.now += 61
+        self.assertEqual(self.client.get("/status", headers=self.good).status_code, 200)
+
+    def test_successful_requests_do_not_count(self):
+        for _ in range(30):
+            self.assertEqual(self.client.get("/status", headers=self.good).status_code, 200)
+        self.assertEqual(self.fail(1), [401])
+
+    def test_failures_are_per_ip(self):
+        self.fail(11)
+        other = TestClient(self.app, client=("10.0.0.9", 5000))
+        self.assertEqual(other.get("/status", headers=self.good).status_code, 200)
+
+    def test_old_failures_expire_and_table_is_pruned(self):
+        self.fail(5)
+        self.now += 61
+        self.fail(5)                                     # would be 10 without expiry; still below the limit
+        self.assertEqual(self.client.get("/status", headers=self.good).status_code, 200)
+        self.now += 61
+        self.client.get("/status", headers=self.good)
+        self.assertEqual(self.c.auth._failures, {})
+
+    def test_concurrent_failures_are_never_lost_or_crash(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as ex:
+            codes = list(ex.map(lambda _: self.client.get("/status", headers=self.bad).status_code, range(40)))
+        self.assertTrue(set(codes) <= {401, 429})
+        self.assertGreaterEqual(codes.count(401), 10)
+        self.assertLessEqual(len(self.c.auth._failures["testclient"]), 40)
+
+    def test_failure_is_logged(self):
+        with self.assertLogs("media_server.auth", "WARNING"):
+            self.fail(1)
+
 
 class TranscriptionApiTests(ApiTestBase):
     def post(self, data=None, content=b"RIFFdata", name="a.wav"):
