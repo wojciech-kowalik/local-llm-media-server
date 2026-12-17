@@ -8,15 +8,14 @@ const backend = process.env.BACKEND_URL ?? 'http://127.0.0.1:8780'
 const apiPaths = ['/status', '/unload', '/logs', '/v1', '/health']
 
 // Semantic version derived from Conventional Commits history at build time: breaking (`!` or BREAKING CHANGE) -> major,
-// feat -> minor, fix/perf/refactor -> patch; docs/test/ci/chore/style/build do not bump. The short sha makes every commit unique.
+// feat -> minor, every other type (fix, perf, refactor, docs, test, ci, chore, style, build, ...) -> patch. The short sha makes every commit unique.
 export function bump(v: [number, number, number], subject: string, body: string): [number, number, number] {
   const m = /^(\w+)(?:\([^)]*\))?(!)?:/.exec(subject)
   if (!m) return v
   const [, type, bang] = m
   if (bang || /^BREAKING[ -]CHANGE:/m.test(body)) return [v[0] + 1, 0, 0]
   if (type === 'feat') return [v[0], v[1] + 1, 0]
-  if (type === 'fix' || type === 'perf' || type === 'refactor') return [v[0], v[1], v[2] + 1]
-  return v
+  return [v[0], v[1], v[2] + 1]
 }
 
 function appVersion(): string {
