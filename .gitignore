@@ -7,3 +7,4 @@ backend/logs/
 node_modules/
 .venv/
 .devdata/
+.github/badges/
