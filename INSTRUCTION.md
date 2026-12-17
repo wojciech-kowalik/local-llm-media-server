@@ -6,7 +6,7 @@ One server, OpenAI-compatible API: speech recognition (Whisper large-v3) and ima
 API reference, all settings and the Hermes configuration: `README.md`.
 
 - Address: `http://192.168.5.73:8780/v1` (from this machine also `http://localhost:8780/v1`)
-- Authentication: off by default. To require a key set `MEDIA_API_KEY` in `~/local-llm-media-server/backend/.env`, restart, and send `Authorization: Bearer <key>` (add it to the `curl` examples below).
+- Authentication: the server will not start without `MEDIA_API_KEY` on a network address (set `MEDIA_HOST=127.0.0.1` or `MEDIA_ALLOW_NO_AUTH=1` to run without). To require a key set `MEDIA_API_KEY` in `~/local-llm-media-server/backend/.env`, restart, and send `Authorization: Bearer <key>` (add it to the `curl` examples below).
 - One GPU (auto-detected), so GPU tasks run one at a time.
 
 ## Start and stop
