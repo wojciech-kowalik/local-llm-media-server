@@ -26,6 +26,8 @@ If the backend has `MEDIA_API_KEY` set, the dashboard shows a login screen and a
 BACKEND_URL=http://192.168.1.50:8780 pnpm dev      # point the dev server at another machine
 ```
 
+No GPU machine at hand? Run `backend/dev_server.py` (real API with fake engines and sample data, see "Try the dashboard without a GPU" in the root README); `pnpm dev` then works against it unchanged.
+
 ## Layout
 
 ```

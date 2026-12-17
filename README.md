@@ -29,6 +29,28 @@ cd frontend && pnpm install && pnpm build   # dashboard -> frontend/dist, served
 Service: `~/.config/systemd/user/local-llm-media-server.service` (`systemctl --user status|restart|stop local-llm-media-server`).
 Dev UI: `pnpm dev` (port 5173, API proxied to `BACKEND_URL`, default `http://127.0.0.1:8780`).
 
+### Try the dashboard without a GPU
+
+`backend/dev_server.py` runs the real app (API, auth, history, logs, dashboard) with the Whisper and ComfyUI engines replaced by fakes,
+so the dashboard can be shown and developed on any machine. `/v1/audio/transcriptions` and `/v1/images/generations` work and return canned results.
+Sample history and log lines are created on first start in `backend/.devdata/` (gitignored; delete it to re-seed).
+
+```bash
+# once: a venv without the Linux-only nvidia-* wheels
+cd backend
+uv venv --python 3.12 .venv        # or: python3.12 -m venv .venv
+grep -v '^nvidia-' requirements.txt > /tmp/requirements-dev.txt
+uv pip install --python .venv/bin/python -r /tmp/requirements-dev.txt      # or: .venv/bin/pip install -r /tmp/requirements-dev.txt
+
+# every time
+cd ../frontend && pnpm install && pnpm build         # Node 24; dashboard -> frontend/dist
+cd ../backend && .venv/bin/python dev_server.py      # open http://localhost:8780
+```
+
+`PORT=` and `MEDIA_API_KEY=` change the port and turn the login screen on. For hot reload leave `dev_server.py` running and start `pnpm dev` in `frontend/`
+(http://localhost:5173, proxied to port 8780). On Apple Silicon use an arm64 Python (`onnxruntime` has no x86_64 macOS wheel).
+The phone layout starts below 768 px; in a desktop browser use devtools device mode.
+
 How it works: one GPU, so requests are queued and run one at a time. Whisper loads on the first recording and unloads after
 `WHISPER_IDLE_UNLOAD` s (600). ComfyUI starts on the first image request and stops after `COMFY_IDLE_STOP` s (600).
 When the task type changes, the other side frees its VRAM. Requires ComfyUI in `COMFY_DIR` (default `~/ComfyUI`) with the models.

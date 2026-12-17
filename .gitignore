@@ -5,3 +5,5 @@ __pycache__/
 *.pyc
 backend/logs/
 node_modules/
+.venv/
+.devdata/

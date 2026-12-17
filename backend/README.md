@@ -50,6 +50,10 @@ logs/, output/        runtime data (gitignored)
 - **Errors:** services raise `ServiceError(status, detail, headers)`, keeping them free of FastAPI.
 - **ComfyUI:** unknown model names fall back to `flux`.
 
+## Running without a GPU
+
+`.venv/bin/python dev_server.py` starts the real app with fake Whisper/ComfyUI engines and seeded sample data in `.devdata/` (setup in the root README, "Try the dashboard without a GPU").
+
 ## Tests
 
 Run from `backend/` with the venv active. No GPU, ComfyUI or network is needed: `test_comfy.py` mocks `httpx`
