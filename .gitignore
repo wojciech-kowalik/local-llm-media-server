@@ -8,3 +8,5 @@ node_modules/
 .venv/
 .devdata/
 .github/badges/
+backend/output/
+backend/tests/out/
