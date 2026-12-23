@@ -6,7 +6,7 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | Tool | What it does |
 |---|---|
 | `transcribe_audio(path, language?, prompt?, response_format="text")` | transcribes a local audio file |
-| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns a JSON with their paths plus the images themselves (`include_image=false` = paths only) |
+| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns only a JSON with each image's download `url` and saved `path`, not the image data (keeps the agent context small) |
 | `list_models()` | model ids offered by the server |
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
@@ -22,6 +22,7 @@ uv venv --python 3.12 mcp_server/.venv && uv pip install --python mcp_server/.ve
 | `LLMS_URL` | `http://localhost:8780` | address of the LLMS server |
 | `LLMS_API_KEY` | empty | the server's `MEDIA_API_KEY`, if auth is on |
 | `LLMS_TIMEOUT` | 600 | seconds to wait for a response (FLUX takes about 60 s) |
+| `LLMS_PUBLIC_URL` | address the server reports | address used in image download urls; set it if agents reach the server under another name |
 | `LLMS_OUT_DIR` | `~/llms-images` | where generated images are saved |
 
 ## Connect Hermes

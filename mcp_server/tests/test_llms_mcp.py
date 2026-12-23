@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 import sys
@@ -40,17 +39,25 @@ class McpToolTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not found"):
             llms_mcp.transcribe_audio("/nope.wav")
 
-    def test_generate_image_saves_files(self):
-        png = base64.b64encode(b"\x89PNG").decode()
-        self.reply = httpx.Response(200, json={"model": "flux", "data": [{"b64_json": png, "seed": 7}]})
-        result = llms_mcp.generate_image("fox", seed=7)
-        out = json.loads(result[0])
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[1].data, b"\x89PNG")
-        self.assertEqual(len(llms_mcp.generate_image("fox", include_image=False)), 1)
-        self.assertEqual(Path(out["images"][0]["path"]).read_bytes(), b"\x89PNG")
+    def test_generate_image_returns_url_and_saves_file(self):
+        def handle(request):
+            self.requests.append(request)
+            path = request.url.path
+            if path == "/v1/images/generations":
+                return httpx.Response(200, json={"model": "flux", "data": [{"url": "http://localhost:8780/v1/images/files/a.png", "seed": 7}]})
+            if path == "/v1/images/files/a.png":
+                return httpx.Response(200, content=b"\x89PNG")
+            return httpx.Response(200, json={"address": "http://192.168.5.73:8780"})
+        llms_mcp._transport = httpx.MockTransport(handle)
+        out = json.loads(llms_mcp.generate_image("fox", seed=7))
+        image = out["images"][0]
+        self.assertEqual(image["url"], "http://192.168.5.73:8780/v1/images/files/a.png")
+        self.assertEqual(Path(image["path"]).read_bytes(), b"\x89PNG")
         body = json.loads(self.requests[0].content)
-        self.assertEqual((body["prompt"], body["seed"], "steps" in body), ("fox", 7, False))
+        self.assertEqual((body["prompt"], body["seed"], body["response_format"], "steps" in body), ("fox", 7, "url", False))
+        os.environ["LLMS_PUBLIC_URL"] = "http://llms.lan:9/"
+        self.addCleanup(os.environ.pop, "LLMS_PUBLIC_URL")
+        self.assertTrue(json.loads(llms_mcp.generate_image("fox"))["images"][0]["url"].startswith("http://llms.lan:9/v1"))
 
     def test_server_error_includes_detail_and_retry(self):
         self.reply = httpx.Response(503, json={"detail": "queue full"}, headers={"Retry-After": "30"})
