@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 
 mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
@@ -83,13 +83,15 @@ def transcribe_audio(path: str, language: Optional[str] = None, prompt: Optional
 
 @mcp.tool()
 def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
-                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
-    """Generate images and save them as PNG files; returns the saved file paths as JSON.
+                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None,
+                   include_image: bool = True):
+    """Generate images, save them as PNG files and return them: a JSON text with the saved paths, then the images themselves.
 
     model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
     size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
     steps / cfg: sampler steps and guidance (defaults depend on the model).
     negative_prompt: what to avoid (SDXL models only).
+    include_image: false = return only the JSON with file paths (the paths exist on the MCP server's machine, a smaller reply).
     """
     body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "b64_json"}
     for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
@@ -98,12 +100,14 @@ def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n:
     result = _call("POST", "/v1/images/generations", json=body).json()
     out = _settings()[3]
     out.mkdir(parents=True, exist_ok=True)
-    stamp, images = int(time.time()), []
+    stamp, images, blobs = int(time.time()), [], []
     for i, item in enumerate(result["data"]):
         file = out / f"{stamp}_{item.get('seed', i)}_{i}.png"
-        file.write_bytes(base64.b64decode(item["b64_json"]))
+        blobs.append(base64.b64decode(item["b64_json"]))
+        file.write_bytes(blobs[-1])
         images.append({"path": str(file), "seed": item.get("seed")})
-    return json.dumps({"model": result.get("model", model), "images": images})
+    text = json.dumps({"model": result.get("model", model), "images": images})
+    return [text, *(Image(data=b, format="png") for b in blobs)] if include_image else [text]
 
 
 @mcp.tool()

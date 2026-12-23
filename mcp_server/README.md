@@ -6,7 +6,7 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | Tool | What it does |
 |---|---|
 | `transcribe_audio(path, language?, prompt?, response_format="text")` | transcribes a local audio file |
-| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR`, returns their paths |
+| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns a JSON with their paths plus the images themselves (`include_image=false` = paths only) |
 | `list_models()` | model ids offered by the server |
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
