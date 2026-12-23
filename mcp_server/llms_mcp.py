@@ -9,14 +9,16 @@ LLMS_PUBLIC_URL (address put in image download urls, default the address the ser
 LLMS_TIMEOUT seconds (default 600, FLUX is slow), LLMS_OUT_DIR (where generated images are saved, default ~/llms-images).
 """
 import argparse
+import asyncio
 import json
 import os
+import statistics
 import time
 from pathlib import Path
 from typing import Optional
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
@@ -92,20 +94,25 @@ def transcribe_audio(path: str, language: Optional[str] = None, prompt: Optional
         return _call("POST", "/v1/audio/transcriptions", data=data, files={"file": (file.name, f)}).text
 
 
-@mcp.tool()
-def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
-                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
-    """Generate images; returns JSON with a download url (from the LLMS server) and the saved file path of each image, not the image data.
+DEFAULT_SECONDS = {"flux": 60}          # per image when there is no history yet, SDXL models take about 20 s
+COMFY_START_SECONDS = 15
 
-    model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
-    size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
-    steps / cfg: sampler steps and guidance (defaults depend on the model).
-    negative_prompt: what to avoid (SDXL models only).
-    """
-    body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "url"}
-    for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
-        if v is not None:
-            body[k] = v
+
+def _plan(model: str, n: int, size: str) -> tuple[float, str]:
+    """Expected duration of a request and the stage it starts in, from /status and the server's image history."""
+    status = _call("GET", "/status").json()
+    entries = _call("GET", "/logs/images", params={"n": 50}).json().get("entries", [])
+    took = [e["took_s"] for e in entries if e.get("ok") and e.get("model") == model and e.get("n") == n
+            and e.get("size") == size and e.get("took_s")]
+    expected = statistics.median(took) if took else DEFAULT_SECONDS.get(model, 20) * n
+    stage = "waiting for the GPU" if status["busy"] else "generating"
+    if not status["busy"] and not status["comfyui"]["running"]:
+        expected += COMFY_START_SECONDS
+        stage = "starting ComfyUI and generating"
+    return expected, stage
+
+
+def _generate(body: dict) -> str:
     result = _call("POST", "/v1/images/generations", json=body).json()
     out = _settings()[3]
     out.mkdir(parents=True, exist_ok=True)
@@ -116,7 +123,42 @@ def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n:
         file = out / name
         file.write_bytes(_call("GET", f"/v1/images/files/{name}").content)
         images.append({"url": f"{public}/v1/images/files/{name}", "path": str(file), "seed": item.get("seed")})
-    return json.dumps({"model": result.get("model", model), "images": images})
+    return json.dumps({"model": result.get("model", body["model"]), "images": images})
+
+
+@mcp.tool()
+async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
+                         steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
+    """Generate images; returns JSON with a download url (from the LLMS server) and the saved file path of each image, not the image data.
+
+    Sends progress notifications (0-100 with a stage message) while it works; the percentage is an estimate from earlier requests.
+
+    model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
+    size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
+    steps / cfg: sampler steps and guidance (defaults depend on the model).
+    negative_prompt: what to avoid (SDXL models only).
+    """
+    body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "url"}
+    for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
+        if v is not None:
+            body[k] = v
+    try:
+        expected, stage = await asyncio.to_thread(_plan, model, n, size)
+    except RuntimeError:
+        expected, stage = DEFAULT_SECONDS.get(model, 20) * n, "generating"
+    await ctx.report_progress(0, 100, f"queued: {stage}")
+    task = asyncio.ensure_future(asyncio.to_thread(_generate, body))
+    start = time.monotonic()
+    while not task.done():
+        await asyncio.wait({task}, timeout=1.0)
+        elapsed = time.monotonic() - start
+        if not task.done():       # never reaches 100 before the server answers
+            left = max(0, round(expected - elapsed))
+            note = f"{stage}, about {left} s left" if left else f"{stage}, taking longer than usual"
+            await ctx.report_progress(min(95.0, round(elapsed / expected * 95, 1)), 100, note)
+    result = task.result()
+    await ctx.report_progress(100, 100, "done")
+    return result
 
 
 @mcp.tool()

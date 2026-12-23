@@ -6,7 +6,7 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | Tool | What it does |
 |---|---|
 | `transcribe_audio(path, language?, prompt?, response_format="text")` | transcribes a local audio file |
-| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns only a JSON with each image's download `url` and saved `path`, not the image data (keeps the agent context small) |
+| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns only a JSON with each image's download `url` and saved `path`, not the image data (keeps the agent context small); sends a progress notification every second while it works |
 | `list_models()` | model ids offered by the server |
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
@@ -41,6 +41,7 @@ sequenceDiagram
 - When the model decides to use a tool, the agent sends `tools/call`; the MCP server turns it into a plain HTTP request to the LLMS API and adds the API key if one is set.
 - The LLMS server queues the request on its single GPU (a full queue gives `503` with a retry time), loads the model if it is not in VRAM and runs the job. It cannot tell the MCP server from any other HTTP client.
 - Errors from the LLMS server (`400`, `409`, `503`, `504`, ...) come back to the agent as a tool error with the server's message.
+- While `generate_image` runs it sends MCP `notifications/progress` every second (0-100 and a message such as `generating, about 12 s left`), if the agent asked for progress by sending a `progressToken`. The percentage is an estimate from the median time of earlier requests with the same model, size and `n` (plus about 15 s when ComfyUI must start), never 100 before the server answers; the LLMS API has no real step progress.
 - `generate_image` returns only text: a JSON with each image's download `url` and the `path` of the copy saved on the MCP machine. The PNG itself is not sent, so it does not fill the agent's context. The agent downloads the `url` only if it needs the file (the url needs the Bearer key when auth is on).
 - The MCP endpoint has no auth of its own, so bind it to `127.0.0.1` or a trusted network.
 
