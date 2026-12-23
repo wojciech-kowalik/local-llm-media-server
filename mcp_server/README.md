@@ -57,6 +57,19 @@ mcp_servers:
 
 Then `generate_image` saves its PNGs, and `transcribe_audio` reads its audio, on the machine where the MCP server runs, not on the agent's.
 
+## Start with the server
+
+`backend/run.sh` starts the MCP server (HTTP, port 8790) next to the backend; `MEDIA_MCP=0` in `.env` turns that off.
+Under systemd install the unit, it follows the main service (start, stop, restart):
+
+```bash
+cp mcp_server/llms-mcp.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now llms-mcp
+```
+
+It reads `backend/.env`: `MEDIA_MCP_HOST` (default `127.0.0.1`; `0.0.0.0` lets another machine connect), `MEDIA_MCP_PORT` (8790),
+and it reuses `MEDIA_PORT` and `MEDIA_API_KEY` for `LLMS_URL` and `LLMS_API_KEY`. With `0.0.0.0` anyone on the network can use the tools
+without a key, even when `MEDIA_API_KEY` is set, so only do that on a trusted network.
+
 ## Tests
 
 ```bash

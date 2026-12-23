@@ -1,0 +1,14 @@
+[Unit]
+Description=LLMS MCP server (HTTP transport for agents such as Hermes)
+After=local-llm-media-server.service
+PartOf=local-llm-media-server.service
+
+[Service]
+ExecStart=%h/local-llm-media-server/mcp_server/.venv/bin/python %h/local-llm-media-server/mcp_server/llms_mcp.py --transport streamable-http
+WorkingDirectory=%h/local-llm-media-server/mcp_server
+EnvironmentFile=%h/local-llm-media-server/backend/.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=local-llm-media-server.service
