@@ -5,10 +5,10 @@ LLMS server over the network, so it needs no GPU and none of the backend depende
 
 Settings (environment): LLMS_URL (default http://localhost:$MEDIA_PORT), LLMS_API_KEY (default $MEDIA_API_KEY, empty = no auth),
 MEDIA_MCP_HOST / MEDIA_MCP_PORT (defaults of --host / --port, 127.0.0.1 / 8790),
+LLMS_PUBLIC_URL (address put in image download urls, default the address the server reports),
 LLMS_TIMEOUT seconds (default 600, FLUX is slow), LLMS_OUT_DIR (where generated images are saved, default ~/llms-images).
 """
 import argparse
-import base64
 import json
 import os
 import time
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
@@ -34,6 +34,17 @@ def _settings() -> tuple[str, dict, float, Path]:
 
 # Replaced in tests with an httpx.MockTransport.
 _transport: Optional[httpx.BaseTransport] = None
+
+
+def _public_url() -> str:
+    """Address of the LLMS server as other machines reach it (LLMS_PUBLIC_URL, else the address the server reports)."""
+    url = os.environ.get("LLMS_PUBLIC_URL")
+    if url:
+        return url.rstrip("/")
+    try:
+        return _call("GET", "/status").json()["address"].rstrip("/")
+    except (RuntimeError, KeyError, ValueError):
+        return _settings()[0]
 
 
 def _client() -> httpx.Client:
@@ -83,31 +94,29 @@ def transcribe_audio(path: str, language: Optional[str] = None, prompt: Optional
 
 @mcp.tool()
 def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
-                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None,
-                   include_image: bool = True):
-    """Generate images, save them as PNG files and return them: a JSON text with the saved paths, then the images themselves.
+                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
+    """Generate images; returns JSON with a download url (from the LLMS server) and the saved file path of each image, not the image data.
 
     model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
     size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
     steps / cfg: sampler steps and guidance (defaults depend on the model).
     negative_prompt: what to avoid (SDXL models only).
-    include_image: false = return only the JSON with file paths (the paths exist on the MCP server's machine, a smaller reply).
     """
-    body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "b64_json"}
+    body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "url"}
     for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
         if v is not None:
             body[k] = v
     result = _call("POST", "/v1/images/generations", json=body).json()
     out = _settings()[3]
     out.mkdir(parents=True, exist_ok=True)
-    stamp, images, blobs = int(time.time()), [], []
-    for i, item in enumerate(result["data"]):
-        file = out / f"{stamp}_{item.get('seed', i)}_{i}.png"
-        blobs.append(base64.b64decode(item["b64_json"]))
-        file.write_bytes(blobs[-1])
-        images.append({"path": str(file), "seed": item.get("seed")})
-    text = json.dumps({"model": result.get("model", model), "images": images})
-    return [text, *(Image(data=b, format="png") for b in blobs)] if include_image else [text]
+    public = _public_url()
+    images = []
+    for item in result["data"]:
+        name = item["url"].rsplit("/", 1)[-1]
+        file = out / name
+        file.write_bytes(_call("GET", f"/v1/images/files/{name}").content)
+        images.append({"url": f"{public}/v1/images/files/{name}", "path": str(file), "seed": item.get("seed")})
+    return json.dumps({"model": result.get("model", model), "images": images})
 
 
 @mcp.tool()
