@@ -16,6 +16,7 @@ from typing import Optional
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
                                    "Requests are queued on one GPU, so image generation can take 20-90 s.")
@@ -131,8 +132,20 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8790)
     a = p.parse_args()
-    mcp.settings.host, mcp.settings.port = a.host, a.port
+    configure_http(a.host, a.port)
     mcp.run(transport=a.transport)
+
+
+def configure_http(host: str, port: int) -> None:
+    """Set where the streamable-http transport listens.
+
+    FastMCP turns on DNS-rebinding protection for localhost when it is created, so a later change of host alone
+    still answers 421 to every request that names the machine by its LAN address. Bound to a non-loopback address,
+    the server is meant to be reached by that address, so the localhost-only Host check is turned off.
+    """
+    mcp.settings.host, mcp.settings.port = host, port
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        mcp.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
 
 if __name__ == "__main__":

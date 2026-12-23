@@ -41,6 +41,22 @@ mcp_servers:
 For a client that wants a URL instead of a subprocess, run `python llms_mcp.py --transport streamable-http --port 8790`
 and point it at `http://<host>:8790/mcp`. That endpoint has no auth of its own, so keep it on `127.0.0.1` (the default) or a trusted network.
 
+To reach it from another machine, for example by running it on the GPU server next to LLMS, bind it to the network:
+
+```bash
+LLMS_URL=http://localhost:8780 mcp_server/.venv/bin/python mcp_server/llms_mcp.py --transport streamable-http --host 0.0.0.0 --port 8790
+```
+
+and give Hermes the URL instead of a command:
+
+```yaml
+mcp_servers:
+  llms:
+    url: http://<server-ip>:8790/mcp
+```
+
+Then `generate_image` saves its PNGs, and `transcribe_audio` reads its audio, on the machine where the MCP server runs, not on the agent's.
+
 ## Tests
 
 ```bash
