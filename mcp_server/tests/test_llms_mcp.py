@@ -2,13 +2,24 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+import asyncio
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import llms_mcp  # noqa: E402
+
+
+class FakeContext:
+    def __init__(self):
+        self.reports = []
+
+    async def report_progress(self, progress, total=None, message=None):
+        self.reports.append((progress, total, message))
 
 
 class McpToolTests(unittest.TestCase):
@@ -39,7 +50,7 @@ class McpToolTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not found"):
             llms_mcp.transcribe_audio("/nope.wav")
 
-    def test_generate_image_returns_url_and_saves_file(self):
+    def _image_handler(self, status):
         def handle(request):
             self.requests.append(request)
             path = request.url.path
@@ -47,17 +58,45 @@ class McpToolTests(unittest.TestCase):
                 return httpx.Response(200, json={"model": "flux", "data": [{"url": "http://localhost:8780/v1/images/files/a.png", "seed": 7}]})
             if path == "/v1/images/files/a.png":
                 return httpx.Response(200, content=b"\x89PNG")
-            return httpx.Response(200, json={"address": "http://192.168.5.73:8780"})
-        llms_mcp._transport = httpx.MockTransport(handle)
-        out = json.loads(llms_mcp.generate_image("fox", seed=7))
+            if path == "/logs/images":
+                return httpx.Response(200, json={"entries": [{"ok": True, "model": "flux", "n": 1, "size": "1024x1024", "took_s": 40}]})
+            return httpx.Response(200, json={"address": "http://192.168.5.73:8780", **status})
+        return handle
+
+    def test_generate_image_returns_url_and_saves_file(self):
+        llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": True}}))
+        ctx = FakeContext()
+        out = json.loads(asyncio.run(llms_mcp.generate_image("fox", ctx, seed=7)))
         image = out["images"][0]
         self.assertEqual(image["url"], "http://192.168.5.73:8780/v1/images/files/a.png")
         self.assertEqual(Path(image["path"]).read_bytes(), b"\x89PNG")
-        body = json.loads(self.requests[0].content)
+        body = json.loads([r for r in self.requests if r.url.path == "/v1/images/generations"][0].content)
         self.assertEqual((body["prompt"], body["seed"], body["response_format"], "steps" in body), ("fox", 7, "url", False))
+        self.assertEqual(ctx.reports[0], (0, 100, "queued: generating"))
+        self.assertEqual(ctx.reports[-1], (100, 100, "done"))
         os.environ["LLMS_PUBLIC_URL"] = "http://llms.lan:9/"
         self.addCleanup(os.environ.pop, "LLMS_PUBLIC_URL")
-        self.assertTrue(json.loads(llms_mcp.generate_image("fox"))["images"][0]["url"].startswith("http://llms.lan:9/v1"))
+        again = json.loads(asyncio.run(llms_mcp.generate_image("fox", FakeContext())))
+        self.assertTrue(again["images"][0]["url"].startswith("http://llms.lan:9/v1"))
+
+    def test_plan_uses_history_and_adds_comfy_start(self):
+        llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": False}}))
+        self.assertEqual(llms_mcp._plan("flux", 1, "1024x1024"), (55, "starting ComfyUI and generating"))
+        llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": True, "comfyui": {"running": True}}))
+        self.assertEqual(llms_mcp._plan("realvis", 2, "1024x1024"), (40, "waiting for the GPU"))
+
+    def test_progress_ticks_while_waiting(self):
+        orig_generate, orig_plan = llms_mcp._generate, llms_mcp._plan
+        self.addCleanup(setattr, llms_mcp, "_generate", orig_generate)
+        self.addCleanup(setattr, llms_mcp, "_plan", orig_plan)
+        llms_mcp._plan = lambda model, n, size: (4, "generating")
+        llms_mcp._generate = lambda body: (time.sleep(2.3), "{}")[1]
+        ctx = FakeContext()
+        asyncio.run(llms_mcp.generate_image("fox", ctx))
+        ticks = ctx.reports[1:-1]
+        self.assertGreaterEqual(len(ticks), 2)
+        self.assertEqual([t[0] for t in ticks], sorted(t[0] for t in ticks))
+        self.assertTrue(all(0 < t[0] <= 95 and "s left" in t[2] for t in ticks))
 
     def test_server_error_includes_detail_and_retry(self):
         self.reply = httpx.Response(503, json={"detail": "queue full"}, headers={"Retry-After": "30"})
