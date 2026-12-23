@@ -1,0 +1,139 @@
+"""MCP server that lets an agent (e.g. Hermes) use the LLMS media server.
+
+A thin client of the OpenAI-compatible HTTP API: it runs next to the agent (stdio by default) and talks to the
+LLMS server over the network, so it needs no GPU and none of the backend dependencies.
+
+Settings (environment): LLMS_URL (default http://localhost:8780), LLMS_API_KEY (empty = no auth),
+LLMS_TIMEOUT seconds (default 600, FLUX is slow), LLMS_OUT_DIR (where generated images are saved, default ~/llms-images).
+"""
+import argparse
+import base64
+import json
+import os
+import time
+from pathlib import Path
+from typing import Optional
+
+import httpx
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
+                                   "Requests are queued on one GPU, so image generation can take 20-90 s.")
+
+
+def _settings() -> tuple[str, dict, float, Path]:
+    url = os.environ.get("LLMS_URL", "http://localhost:8780").rstrip("/")
+    key = os.environ.get("LLMS_API_KEY", "")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    timeout = float(os.environ.get("LLMS_TIMEOUT", "600"))
+    out = Path(os.environ.get("LLMS_OUT_DIR", "~/llms-images")).expanduser()
+    return url, headers, timeout, out
+
+
+# Replaced in tests with an httpx.MockTransport.
+_transport: Optional[httpx.BaseTransport] = None
+
+
+def _client() -> httpx.Client:
+    url, headers, timeout, _ = _settings()
+    return httpx.Client(base_url=url, headers=headers, timeout=timeout, transport=_transport)
+
+
+def _call(method: str, path: str, **kwargs) -> httpx.Response:
+    try:
+        with _client() as c:
+            r = c.request(method, path, **kwargs)
+    except httpx.ConnectError:
+        raise RuntimeError(f"cannot reach the LLMS server at {_settings()[0]}")
+    except httpx.TimeoutException:
+        raise RuntimeError("the LLMS server did not answer in time (raise LLMS_TIMEOUT)")
+    if r.is_error:
+        try:
+            detail = r.json().get("detail", r.text)
+        except ValueError:
+            detail = r.text
+        hint = f" (retry in {r.headers['Retry-After']} s)" if "Retry-After" in r.headers else ""
+        raise RuntimeError(f"LLMS server error {r.status_code}: {detail}{hint}")
+    return r
+
+
+@mcp.tool()
+def transcribe_audio(path: str, language: Optional[str] = None, prompt: Optional[str] = None,
+                     response_format: str = "text") -> str:
+    """Transcribe an audio file (wav, mp3, m4a, ogg, ...) to text with Whisper.
+
+    path: audio file on the machine where this MCP server runs.
+    language: ISO code such as "en" or "pl"; auto-detected when omitted.
+    prompt: optional context or vocabulary hint for the model.
+    response_format: text (default) | json | srt | vtt | verbose_json.
+    """
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise RuntimeError(f"audio file not found: {file}")
+    data = {"response_format": response_format}
+    if language:
+        data["language"] = language
+    if prompt:
+        data["prompt"] = prompt
+    with file.open("rb") as f:
+        return _call("POST", "/v1/audio/transcriptions", data=data, files={"file": (file.name, f)}).text
+
+
+@mcp.tool()
+def generate_image(prompt: str, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
+                   steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
+    """Generate images and save them as PNG files; returns the saved file paths as JSON.
+
+    model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
+    size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
+    steps / cfg: sampler steps and guidance (defaults depend on the model).
+    negative_prompt: what to avoid (SDXL models only).
+    """
+    body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "b64_json"}
+    for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
+        if v is not None:
+            body[k] = v
+    result = _call("POST", "/v1/images/generations", json=body).json()
+    out = _settings()[3]
+    out.mkdir(parents=True, exist_ok=True)
+    stamp, images = int(time.time()), []
+    for i, item in enumerate(result["data"]):
+        file = out / f"{stamp}_{item.get('seed', i)}_{i}.png"
+        file.write_bytes(base64.b64decode(item["b64_json"]))
+        images.append({"path": str(file), "seed": item.get("seed")})
+    return json.dumps({"model": result.get("model", model), "images": images})
+
+
+@mcp.tool()
+def list_models() -> str:
+    """List the model ids the server offers (speech-to-text and image models)."""
+    return json.dumps([m["id"] for m in _call("GET", "/v1/models").json()["data"]])
+
+
+@mcp.tool()
+def server_status() -> str:
+    """Show whether the server is busy, how many requests wait for the GPU, what is loaded and the GPU memory use."""
+    s = _call("GET", "/status").json()
+    gpu = s.get("gpu") or {}
+    return json.dumps({"busy": s["busy"], "queued": s["queued"], "max_queue": s["max_queue"], "uptime_s": s["uptime_s"],
+                       "whisper_loaded": s["whisper"]["loaded"], "comfyui": s["comfyui"], "image_models": s["image_models"], "gpu": gpu})
+
+
+@mcp.tool()
+def unload_models(target: str = "all") -> str:
+    """Free GPU memory. target: all | whisper | comfyui | comfyui_stop. Fails with 409 while a request is running."""
+    return json.dumps(_call("POST", "/unload", json={"target": target}).json())
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="MCP server for the LLMS media server")
+    p.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8790)
+    a = p.parse_args()
+    mcp.settings.host, mcp.settings.port = a.host, a.port
+    mcp.run(transport=a.transport)
+
+
+if __name__ == "__main__":
+    main()

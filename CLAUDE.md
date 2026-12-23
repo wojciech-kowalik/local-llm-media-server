@@ -27,6 +27,8 @@ Two path-filtered GitHub workflows. `backend_tests.yml` installs `requirements.t
 
 ## Architecture
 
+- **MCP server (`mcp_server/`):** `llms_mcp.py` is a standalone stdio MCP server (`mcp<2`, FastMCP) that wraps the HTTP API for agents like Hermes. It does not import the backend, has its own venv/requirements and tests (`mcp_server/.venv/bin/python -m unittest discover -s mcp_server/tests`) and workflow `mcp_tests.yml`. A new API route that agents should use needs a tool there.
+
 - **Composition root:** `container.py` builds every service and `app.py` (`create_app`) wires the routers in `api/`. Routers are factories taking the `Container`; tests build the app with a temp-dir `Settings` and replace engine methods on `app.state.container`.
 - **GPU arbitration (`core/gpu.py`):** `GpuCoordinator` holds one lock. `async with gpu.use(resource)` serializes work, makes every *other* `GpuResource` (`WhisperEngine`, `ComfyService`) free its VRAM, and raises `QueueFull` (503) beyond `MEDIA_MAX_QUEUE`. `IdleReaper` evicts resources idle past their timeout; `unload_in_s()` feeds the dashboard countdown. New GPU-bound features must go through `gpu.use`.
 - **Events:** services publish `RequestFinished` on `EventBus`; `StatsCollector` and `HistoryStore` subscribe. History is persisted as lines in `logs/*.log` and rebuilt from them on startup, so changing a log line format breaks restore (see the codecs in `core/history.py`).

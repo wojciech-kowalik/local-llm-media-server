@@ -122,6 +122,10 @@ c.audio.transcriptions.create(model="whisper-1", file=open("recording.wav", "rb"
 c.images.generate(model="flux", prompt="red fox in snow", extra_body={"seed": 42, "steps": 25})
 ```
 
+## MCP server for agents
+
+`mcp_server/` is an MCP server (transcribe, generate images, status, unload) for agents such as Hermes; see `mcp_server/README.md` for the Hermes config.
+
 ## Dashboard
 
 Open `http://<machine-ip>:8780/` (asks for the API key only if auth is on). It shows GPU memory, load and temperature, model state, CPU and RAM,
