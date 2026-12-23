@@ -60,5 +60,29 @@ class McpToolTests(unittest.TestCase):
         self.assertEqual(json.loads(self.requests[1].content), {"target": "whisper"})
 
 
+class HttpTransportTests(unittest.TestCase):
+    def setUp(self):
+        s = llms_mcp.mcp.settings
+        saved = (s.host, s.port, s.transport_security)
+        llms_mcp.mcp._session_manager = None  # a session manager runs only once; each test builds a fresh app
+        self.addCleanup(lambda: setattr(s, "transport_security", saved[2]) or setattr(s, "host", saved[0])
+                        or setattr(s, "port", saved[1]))
+
+    def _initialize(self, host_header):
+        from starlette.testclient import TestClient
+        body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+        with TestClient(llms_mcp.mcp.streamable_http_app(), base_url=f"http://{host_header}") as c:
+            return c.post("/mcp", json=body, headers={"Accept": "application/json, text/event-stream"}).status_code
+
+    def test_lan_bind_accepts_lan_host_header(self):
+        llms_mcp.configure_http("0.0.0.0", 8790)
+        self.assertEqual(self._initialize("192.168.1.10:8790"), 200)
+
+    def test_loopback_bind_keeps_host_check(self):
+        llms_mcp.configure_http("127.0.0.1", 8790)
+        self.assertEqual(self._initialize("192.168.1.10:8790"), 421)
+
+
 if __name__ == "__main__":
     unittest.main()
