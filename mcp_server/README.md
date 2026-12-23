@@ -1,0 +1,48 @@
+# LLMS MCP server
+
+Lets an MCP client such as the Hermes agent use the LLMS server (Whisper transcription, FLUX/SDXL images, status).
+It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs no GPU, and can reach the server over the network.
+
+| Tool | What it does |
+|---|---|
+| `transcribe_audio(path, language?, prompt?, response_format="text")` | transcribes a local audio file |
+| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR`, returns their paths |
+| `list_models()` | model ids offered by the server |
+| `server_status()` | busy, queue, what is loaded, GPU memory |
+| `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
+
+## Setup
+
+```bash
+uv venv --python 3.12 mcp_server/.venv && uv pip install --python mcp_server/.venv/bin/python -r mcp_server/requirements.txt
+```
+
+| Variable | Default | |
+|---|---|---|
+| `LLMS_URL` | `http://localhost:8780` | address of the LLMS server |
+| `LLMS_API_KEY` | empty | the server's `MEDIA_API_KEY`, if auth is on |
+| `LLMS_TIMEOUT` | 600 | seconds to wait for a response (FLUX takes about 60 s) |
+| `LLMS_OUT_DIR` | `~/llms-images` | where generated images are saved |
+
+## Connect Hermes
+
+Add to `~/.hermes/config.yaml` (adjust the paths and URL), then restart Hermes:
+
+```yaml
+mcp_servers:
+  llms:
+    command: /path/to/local-llm-media-server/mcp_server/.venv/bin/python
+    args: [/path/to/local-llm-media-server/mcp_server/llms_mcp.py]
+    env:
+      LLMS_URL: http://<server-ip>:8780
+      LLMS_API_KEY: <key, if auth is on>
+```
+
+For a client that wants a URL instead of a subprocess, run `python llms_mcp.py --transport streamable-http --port 8790`
+and point it at `http://<host>:8790/mcp`. That endpoint has no auth of its own, so keep it on `127.0.0.1` (the default) or a trusted network.
+
+## Tests
+
+```bash
+mcp_server/.venv/bin/python -m unittest discover -s mcp_server/tests
+```
