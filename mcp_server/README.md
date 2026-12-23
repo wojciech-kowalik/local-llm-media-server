@@ -11,6 +11,39 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
 
+## How the agent talks to the server
+
+```mermaid
+sequenceDiagram
+    participant A as Agent (Hermes)
+    participant M as MCP server (:8790)
+    participant L as LLMS server (:8780)
+    participant G as GPU (Whisper / ComfyUI)
+
+    A->>M: initialize
+    M-->>A: session id + capabilities
+    A->>M: tools/list
+    M-->>A: transcribe_audio, generate_image, list_models, server_status, unload_models
+    A->>M: tools/call generate_image {prompt, model, size, ...}
+    M->>L: POST /v1/images/generations (Bearer key)
+    L->>G: queue job, load model if needed
+    G-->>L: PNG
+    L-->>M: image url on the LLMS server
+    M->>L: GET /v1/images/files/name.png
+    L-->>M: PNG (saved to LLMS_OUT_DIR)
+    M-->>A: JSON with url, path and seed (no image data)
+    A->>L: GET url (optional, to download the image)
+    L-->>A: PNG
+```
+
+- The agent speaks MCP (JSON-RPC over HTTP, transport `streamable-http`) to the MCP server on port 8790, or over stdio when it starts the server as a child process.
+- On connect the agent runs `initialize` and `tools/list`, so it learns the five tools and their parameters from the server itself.
+- When the model decides to use a tool, the agent sends `tools/call`; the MCP server turns it into a plain HTTP request to the LLMS API and adds the API key if one is set.
+- The LLMS server queues the request on its single GPU (a full queue gives `503` with a retry time), loads the model if it is not in VRAM and runs the job. It cannot tell the MCP server from any other HTTP client.
+- Errors from the LLMS server (`400`, `409`, `503`, `504`, ...) come back to the agent as a tool error with the server's message.
+- `generate_image` returns only text: a JSON with each image's download `url` and the `path` of the copy saved on the MCP machine. The PNG itself is not sent, so it does not fill the agent's context. The agent downloads the `url` only if it needs the file (the url needs the Bearer key when auth is on).
+- The MCP endpoint has no auth of its own, so bind it to `127.0.0.1` or a trusted network.
+
 ## Setup
 
 ```bash
