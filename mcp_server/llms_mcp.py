@@ -3,7 +3,8 @@
 A thin client of the OpenAI-compatible HTTP API: it runs next to the agent (stdio by default) and talks to the
 LLMS server over the network, so it needs no GPU and none of the backend dependencies.
 
-Settings (environment): LLMS_URL (default http://localhost:8780), LLMS_API_KEY (empty = no auth),
+Settings (environment): LLMS_URL (default http://localhost:$MEDIA_PORT), LLMS_API_KEY (default $MEDIA_API_KEY, empty = no auth),
+MEDIA_MCP_HOST / MEDIA_MCP_PORT (defaults of --host / --port, 127.0.0.1 / 8790),
 LLMS_TIMEOUT seconds (default 600, FLUX is slow), LLMS_OUT_DIR (where generated images are saved, default ~/llms-images).
 """
 import argparse
@@ -23,12 +24,12 @@ mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image gen
 
 
 def _settings() -> tuple[str, dict, float, Path]:
-    url = os.environ.get("LLMS_URL", "http://localhost:8780").rstrip("/")
-    key = os.environ.get("LLMS_API_KEY", "")
+    url = os.environ.get("LLMS_URL") or f"http://localhost:{os.environ.get('MEDIA_PORT', '8780')}"
+    key = os.environ.get("LLMS_API_KEY") or os.environ.get("MEDIA_API_KEY", "")
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     timeout = float(os.environ.get("LLMS_TIMEOUT", "600"))
     out = Path(os.environ.get("LLMS_OUT_DIR", "~/llms-images")).expanduser()
-    return url, headers, timeout, out
+    return url.rstrip("/"), headers, timeout, out
 
 
 # Replaced in tests with an httpx.MockTransport.
@@ -129,8 +130,8 @@ def unload_models(target: str = "all") -> str:
 def main() -> None:
     p = argparse.ArgumentParser(description="MCP server for the LLMS media server")
     p.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8790)
+    p.add_argument("--host", default=os.environ.get("MEDIA_MCP_HOST", "127.0.0.1"))
+    p.add_argument("--port", type=int, default=int(os.environ.get("MEDIA_MCP_PORT", "8790")))
     a = p.parse_args()
     configure_http(a.host, a.port)
     mcp.run(transport=a.transport)
