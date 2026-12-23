@@ -43,7 +43,11 @@ class McpToolTests(unittest.TestCase):
     def test_generate_image_saves_files(self):
         png = base64.b64encode(b"\x89PNG").decode()
         self.reply = httpx.Response(200, json={"model": "flux", "data": [{"b64_json": png, "seed": 7}]})
-        out = json.loads(llms_mcp.generate_image("fox", seed=7))
+        result = llms_mcp.generate_image("fox", seed=7)
+        out = json.loads(result[0])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[1].data, b"\x89PNG")
+        self.assertEqual(len(llms_mcp.generate_image("fox", include_image=False)), 1)
         self.assertEqual(Path(out["images"][0]["path"]).read_bytes(), b"\x89PNG")
         body = json.loads(self.requests[0].content)
         self.assertEqual((body["prompt"], body["seed"], "steps" in body), ("fox", 7, False))
