@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import asyncio
+import base64
 
 import httpx
 
@@ -95,8 +96,30 @@ class McpToolTests(unittest.TestCase):
         req = [r for r in self.requests if r.url.path == "/v1/images/edits"][0]
         self.assertIn(b"REFERENCE", req.content)
         self.assertIn(b'name="seed"', req.content)
+        png = b"\x89PNG-inline"
+        encoded = base64.b64encode(png).decode()
+        for given in (encoded, f"data:image/png;base64,{encoded}"):
+            self.assertEqual(llms_mcp._load_image(given), ("image", png))
+        self.assertEqual(llms_mcp._load_image("http://h/v1/images/files/a.png")[1], b"\x89PNG")
+        self.assertEqual(self.requests[-1].headers["authorization"], "Bearer k")
+        llms_mcp._load_image("http://elsewhere.test/v1/images/files/a.png")
+        self.assertNotIn("authorization", self.requests[-1].headers)    # the key never leaves for other hosts
+        with self.assertRaisesRegex(RuntimeError, "1 to 3"):
+            asyncio.run(llms_mcp.edit_image([], "x", FakeContext()))
         with self.assertRaisesRegex(RuntimeError, "not found"):
             asyncio.run(llms_mcp.edit_image(["/nope.png"], "x", FakeContext()))
+
+    def test_upload_image_gives_a_command_or_uploads(self):
+        os.environ["LLMS_PUBLIC_URL"] = "http://llms.lan:9"
+        self.addCleanup(os.environ.pop, "LLMS_PUBLIC_URL")
+        command = json.loads(llms_mcp.upload_image())["upload_command"]
+        self.assertIn("-F file=@", command)
+        self.assertIn("http://llms.lan:9/v1/images/uploads", command)
+        self.assertNotIn("Bearer k", command)                 # the key itself is never handed out
+        self.reply = httpx.Response(200, json={"url": "http://localhost/v1/images/files/upload_a.png", "expires_in_s": 9})
+        out = json.loads(llms_mcp.upload_image(base64.b64encode(b"\x89PNG").decode()))
+        self.assertEqual(out["url"], "http://llms.lan:9/v1/images/files/upload_a.png")
+        self.assertIn(b"\x89PNG", self.requests[-1].content)
 
     def test_plan_uses_history_and_adds_comfy_start(self):
         llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": False}}))

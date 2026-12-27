@@ -10,6 +10,8 @@ LLMS_TIMEOUT seconds (default 600, FLUX is slow), LLMS_OUT_DIR (where generated 
 """
 import argparse
 import asyncio
+import base64
+import binascii
 import json
 import os
 import statistics
@@ -155,24 +157,81 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
     return await _with_progress(ctx, model, n, size, _generate, body)
 
 
+MAX_IMAGE_BYTES = 50 * 1024 * 1024      # same as the server's default upload limit
+
+
+def _download(url: str) -> bytes:
+    """A reference image from a url. The API key is only sent to the LLMS server itself."""
+    for base in (_settings()[0], _public_url()):
+        if url.startswith(f"{base}/v1/images/files/"):
+            return _call("GET", url[len(base):]).content
+    data = bytearray()
+    try:
+        with httpx.Client(timeout=60, follow_redirects=True, transport=_transport) as c, c.stream("GET", url) as r:
+            r.raise_for_status()
+            for chunk in r.iter_bytes():
+                data += chunk
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise RuntimeError(f"image at {url} is larger than 50 MB")
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"cannot download the image from {url}: {e}")
+    return bytes(data)
+
+
+def _load_image(ref: str) -> tuple[str, bytes]:
+    """(file name, content) of a reference given as url, data: URI, path on this machine or plain base64."""
+    if ref.startswith(("http://", "https://")):
+        return "image", _download(ref)
+    if ref.startswith("data:"):
+        ref = ref.partition(",")[2]
+    elif len(ref) < 1024 and Path(ref).expanduser().is_file():
+        file = Path(ref).expanduser()
+        return file.name, file.read_bytes()
+    try:
+        data = base64.b64decode("".join(ref.split()), validate=True)
+    except (binascii.Error, ValueError):
+        data = b""
+    if not data.startswith((b"\x89PNG", b"\xff\xd8\xff", b"RIFF")):
+        raise RuntimeError(f"image not found: {ref[:80]!r} is not a url, base64 image or a file on the MCP server's machine")
+    return "image", data
+
+
 @mcp.tool()
-async def edit_image(image_paths: list[str], prompt: str, ctx: Context, size: str = "auto", n: int = 1,
+def upload_image(image: Optional[str] = None) -> str:
+    """Put a reference picture on the LLMS server and get a url to pass to edit_image (kept 24 h).
+
+    If the picture is a file on YOUR machine, call this without arguments: it returns a curl command that uploads the
+    file directly, without putting its content in the conversation. Run it, then use the "url" from its output.
+    image: otherwise an http(s) url, data: URI / base64, or a file path on the MCP server's machine.
+    """
+    if not image:
+        auth = ' -H "Authorization: Bearer $LLMS_API_KEY"' if _settings()[1] else ""
+        return json.dumps({"upload_command": f'curl -sf{auth} -F file=@/path/to/picture.jpg {_public_url()}/v1/images/uploads'})
+    name, data = _load_image(image)
+    result = _call("POST", "/v1/images/uploads", files={"file": (name, data)}).json()
+    result["url"] = f"{_public_url()}/v1/images/files/{result['url'].rsplit('/', 1)[-1]}"
+    return json.dumps(result)
+
+
+@mcp.tool()
+async def edit_image(images: list[str], prompt: str, ctx: Context, size: str = "auto", n: int = 1,
                      seed: Optional[int] = None) -> str:
     """Make a new image from 1-3 reference images, keeping the face, character or objects shown in them.
 
     Returns JSON like generate_image (download url and saved path of each image) and sends progress notifications.
 
-    image_paths: PNG/JPEG/WEBP files on the machine where this MCP server runs; a path returned by generate_image works.
+    images: 1-3 reference pictures (PNG/JPEG/WEBP), each one of:
+        - an http(s) url, e.g. the url returned by generate_image or edit_image,
+        - a "data:image/...;base64,..." URI or plain base64, for a picture you hold on your own machine,
+        - a file path on the machine where this MCP server runs (not on yours).
+        For a file on your machine prefer upload_image and pass the url it gives.
     prompt: what to change or what scene to make, e.g. "the same woman sitting in a Paris cafe, keep her face unchanged".
         With several references call them "image 1", "image 2", "image 3".
     size: "auto" (default, aspect ratio of the first reference) or WxH, 256-2048 each. n: 1-4 images.
     """
-    files = []
-    for path in image_paths:
-        file = Path(path).expanduser()
-        if not file.is_file():
-            raise RuntimeError(f"image file not found: {file}")
-        files.append(("image", (file.name, file.read_bytes())))
+    if not 1 <= len(images) <= 3:
+        raise RuntimeError("send 1 to 3 images")
+    files = [("image", await asyncio.to_thread(_load_image, ref)) for ref in images]
     data = {"prompt": prompt, "model": "qwen-edit", "size": size, "n": str(n), "response_format": "url"}
     if seed is not None:
         data["seed"] = str(seed)
