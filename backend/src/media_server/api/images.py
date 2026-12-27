@@ -4,10 +4,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from media_server.comfy import uploads
 from media_server.comfy.images import ImageJob
 from media_server.comfy.workflows import DEFAULT_MODEL, EDIT_MODEL, MAX_REFERENCES
 from media_server.container import Container
 from media_server.core.errors import ServiceError
+
+
+MEDIA_TYPES = {".jpg": "image/jpeg", ".webp": "image/webp"}
 
 
 class ImageRequest(BaseModel):
@@ -65,12 +69,19 @@ def create_router(c: Container) -> APIRouter:
                        steps=steps, cfg=cfg, images=[await read_limited(u) for u in uploads])
         return await c.images.generate(job, request.client.host if request.client else "?", str(request.base_url))
 
+    @router.post("/v1/images/uploads")
+    async def image_upload(request: Request, file: UploadFile = File(...)):
+        """Stores a reference image for 24 h and returns its url, for clients (agents) that cannot send it inline."""
+        name = uploads.store(c.settings.out_dir, await read_limited(file))
+        return {"url": f"{request.base_url}v1/images/files/{name}", "expires_in_s": uploads.TTL_S}
+
     @router.get("/v1/images/files/{name}")
     def image_file(name: str):
         out = c.settings.out_dir
+        uploads.prune(out)
         path = (out / name).resolve()
         if path.parent != out.resolve() or not path.is_file():
             raise HTTPException(status_code=404, detail="not found")
-        return FileResponse(path, media_type="image/png")
+        return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix, "image/png"))
 
     return router

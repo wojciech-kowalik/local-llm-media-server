@@ -35,7 +35,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     limit = c.settings.max_upload_mb * 1024 * 1024
 
     uploads = {"/v1/audio/transcriptions": ("audio file", 1),          # path -> (what, max files per request)
-               "/v1/images/edits": ("image", MAX_REFERENCES)}
+               "/v1/images/edits": ("image", MAX_REFERENCES),
+               "/v1/images/uploads": ("image", 1)}
 
     @app.middleware("http")
     async def upload_limit(request: Request, call_next):

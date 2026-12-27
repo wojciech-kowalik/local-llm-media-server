@@ -292,6 +292,22 @@ class ImageApiTests(ApiTestBase):
                              files=[("image", ("a.png", b"0" * (5 * 1024 * 1024)))])
         self.assertEqual((r.status_code, "image is larger" in r.json()["detail"]), (413, True))
 
+    def test_uploaded_image_is_served_and_expires(self):
+        jpg = b"\xff\xd8\xff-photo"
+        r = self.client.post("/v1/images/uploads", files={"file": ("me.png", jpg)})
+        path = r.json()["url"].replace("http://testserver", "")
+        got = self.client.get(path)
+        self.assertEqual((r.status_code, got.content, got.headers["content-type"]), (200, jpg, "image/jpeg"))
+        file = self.settings.out_dir / path.rsplit("/", 1)[1]
+        os.utime(file, (time.time() - 25 * 3600,) * 2)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertFalse(file.exists())
+
+    def test_upload_rejects_non_images_and_oversized_files(self):
+        post = lambda data: self.client.post("/v1/images/uploads", files={"file": ("a.png", data)}).status_code
+        self.assertEqual(post(b"<html>"), 400)
+        self.assertEqual(post(b"\xff\xd8\xff" + b"0" * (1024 * 1024)), 413)
+
     def test_edits_accept_image_and_image_list_fields(self):
         seen = []
 

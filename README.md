@@ -94,6 +94,7 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | POST | `/v1/audio/transcriptions` | transcription (multipart) |
 | POST | `/v1/images/generations` | image generation (JSON) |
 | POST | `/v1/images/edits` | new image from 1-3 reference images (multipart) |
+| POST | `/v1/images/uploads` | store a reference image (multipart `file`) for 24 h, returns `{"url", "expires_in_s"}`; at most 100 are kept |
 | GET | `/v1/images/files/{name}` | download an image made with `response_format=url` |
 | GET | `/v1/models` | `whisper-1`, `large-v3`, `flux`, `juggernaut`, `realvis`, `qwen-edit`, each with `description` and `capabilities` |
 | GET | `/status` | uptime, busy, counters, Whisper/ComfyUI state, `gpu` and `gpus`, `system` (CPU name, threads, load; RAM; read from `/proc`) |
