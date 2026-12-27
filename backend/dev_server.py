@@ -25,9 +25,6 @@ PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001
 def dev_settings() -> Settings:
     root = HERE / ".devdata"
     root.mkdir(exist_ok=True)
-    link = root / "workflows_flux.json"
-    if not link.exists():
-        link.symlink_to(HERE / "workflows_flux.json")
     os.environ.setdefault("FRONTEND_DIR", str(HERE.parent / "frontend" / "dist"))
     s = Settings(root=root, host="127.0.0.1", port=int(os.environ.get("PORT", "8780")),
                  api_key=os.environ.get("MEDIA_API_KEY", ""), whisper_idle_unload=600, comfy_idle_stop=900)
@@ -45,6 +42,7 @@ def fake_engines(c) -> None:
         def last_model(self): return "flux"
         async def generate(self, workflow): return PNG
         async def free(self): pass
+        async def upload(self, data, filename): return f"llms/{filename}"
 
     async def ensure_started(): pass
 
@@ -72,6 +70,8 @@ def seed(c) -> None:
         c.bus.publish(RequestFinished(IMAGE, {"client": "192.168.1.20", "model": "flux" if i % 2 else "sdxl",
                                               "prompt": f"a watercolor fox, variation {i}", "size": "1024x1024", "n": 1,
                                               "seed": 1000 + i, "ok": True, "took_s": 12.5, "files": []}))
+    c.bus.publish(RequestFinished(IMAGE, {"client": "192.168.1.20", "model": "qwen-edit", "prompt": "the same person in Paris",
+                                          "size": "auto", "n": 1, "refs": 2, "seed": 2000, "ok": True, "took_s": 90.0, "files": []}))
     for name, text in (("server.log", "INFO: server log line {i}"), ("comfyui.log", "[ComfyUI] log line {i}")):
         with open(s.log_dir / name, "a", encoding="utf-8") as f:
             f.writelines(text.format(i=i) + "\n" for i in range(150))

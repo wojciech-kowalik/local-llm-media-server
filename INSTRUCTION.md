@@ -2,7 +2,7 @@
 
 Short name: **LLMS** (local-llm-media-server). The dashboard header shows `LLMS`.
 
-One server, OpenAI-compatible API: speech recognition (Whisper large-v3) and image generation (ComfyUI: FLUX, Juggernaut XL, RealVisXL).
+One server, OpenAI-compatible API: speech recognition (Whisper large-v3) and image generation (ComfyUI: FLUX, Juggernaut XL, RealVisXL) and editing from reference photos that keeps faces and objects (Qwen-Image-Edit).
 API reference and all settings: `README.md`. Hermes configuration: the Hermes agent section below.
 
 - Address: `http://192.168.5.73:8780/v1` (from this machine also `http://localhost:8780/v1`)
@@ -29,8 +29,20 @@ so the first request after a pause is a dozen or so seconds slower.
 | `flux` (default) | FLUX.1-dev Q8_0 | ~60 s | best quality, good with text |
 | `juggernaut` | Juggernaut XL v9 | ~20 s | fast, general purpose |
 | `realvis` | RealVisXL V5.0 | ~20 s | photorealism, portraits |
+| `qwen-edit` | Qwen-Image-Edit 2511 | ~60 s | new image from 1-3 reference photos (`/v1/images/edits`) |
 
 Unknown names (e.g. `dall-e-3`) give `flux`. Size `WxH`, each side 256-2048.
+
+### Editing with reference photos (`qwen-edit`)
+
+Send 1-3 photos and say what should happen; the face, character and objects are kept:
+
+```bash
+curl -s http://192.168.5.73:8780/v1/images/edits -F image=@me.jpg -F response_format=url \
+  -F prompt="The same person as an astronaut on the Moon, keep the face unchanged"
+```
+
+Best results: a sharp, well lit, front-facing photo, and a prompt that names what must stay the same. With several photos call them "image 1", "image 2". The first run after a pause is slower (the model is large).
 
 ## Dashboard
 

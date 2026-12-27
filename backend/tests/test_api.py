@@ -148,6 +148,10 @@ class PublicApiTests(ApiTestBase):
         ids = [m["id"] for m in self.client.get("/v1/models").json()["data"]]
         self.assertIn("whisper-1", ids)
         self.assertIn("flux", ids)
+        data = {m["id"]: m for m in self.client.get("/v1/models").json()["data"]}
+        self.assertIn("reference_images", data["qwen-edit"]["capabilities"])
+        self.assertEqual(data["whisper-1"]["capabilities"], ["transcription"])
+        self.assertTrue(all(m["description"] for m in data.values()))
 
     def test_status_reports_idle_countdown(self):
         self.c.whisper._model = object()                  # pretend the model is loaded
@@ -282,6 +286,29 @@ class ImageApiTests(ApiTestBase):
 
     def test_prompt_is_required(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={}).status_code, 422)
+
+    def test_oversized_edit_is_rejected_from_content_length(self):
+        r = self.client.post("/v1/images/edits", data={"prompt": "x"},
+                             files=[("image", ("a.png", b"0" * (5 * 1024 * 1024)))])
+        self.assertEqual((r.status_code, "image is larger" in r.json()["detail"]), (413, True))
+
+    def test_edits_accept_image_and_image_list_fields(self):
+        seen = []
+
+        async def generate(job, client, base_url):
+            seen.append(job)
+            return {"data": []}
+        self.c.images.generate = generate
+        files = [("image", ("a.png", b"A")), ("image[]", ("b.png", b"B"))]
+        r = self.client.post("/v1/images/edits", data={"prompt": "x", "seed": "3"}, files=files)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((seen[0].images, seen[0].model, seen[0].size, seen[0].seed), ([b"A", b"B"], "qwen-edit", "auto", 3))
+
+    def test_edits_reject_missing_oversized_and_masked_uploads(self):
+        post = lambda files: self.client.post("/v1/images/edits", data={"prompt": "x"}, files=files).status_code
+        self.assertEqual(self.client.post("/v1/images/edits", data={"prompt": "x"}).status_code, 400)
+        self.assertEqual(post([("image", ("a.png", b"0" * (1024 * 1024 + 1)))]), 413)
+        self.assertEqual(post([("image", ("a.png", b"A")), ("mask", ("m.png", b"M"))]), 400)
 
 
 if __name__ == "__main__":

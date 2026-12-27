@@ -2,9 +2,9 @@ name: Backend tests
 
 on:
   push:
-    paths: ["backend/**", ".github/workflows/backend_tests.yml", ".github/scripts/**"]
+    paths: ["backend/**", "comfyui/**", ".github/workflows/backend_tests.yml", ".github/scripts/**"]
   pull_request:
-    paths: ["backend/**", ".github/workflows/backend_tests.yml", ".github/scripts/**"]
+    paths: ["backend/**", "comfyui/**", ".github/workflows/backend_tests.yml", ".github/scripts/**"]
 
 permissions:
   contents: write      # lets the badge step commit the updated coverage badge

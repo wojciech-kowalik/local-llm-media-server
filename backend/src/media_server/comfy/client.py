@@ -8,6 +8,8 @@ import httpx
 from media_server.config import Settings
 from media_server.core.errors import ServiceError
 
+UPLOAD_SUBFOLDER = "llms"
+
 
 class ComfyClient:
     """HTTP API of a running ComfyUI."""
@@ -36,6 +38,16 @@ class ComfyClient:
                 await c.post(f"{self._url}/free", json={"unload_models": True, "free_memory": True}, timeout=10)
             except httpx.HTTPError:
                 pass
+
+    async def upload(self, data: bytes, filename: str) -> str:
+        """Puts a reference image into ComfyUI's input folder; returns the name LoadImage expects."""
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.post(f"{self._url}/upload/image", files={"image": (filename, data)},
+                             data={"subfolder": UPLOAD_SUBFOLDER, "type": "input"})
+            if r.status_code != 200:
+                raise ServiceError(502, f"ComfyUI rejected the reference image ({r.status_code})")
+            body = r.json()
+            return f"{body['subfolder']}/{body['name']}"
 
     def last_model(self):
         """Model of the last workflow, from ComfyUI's history (None if unknown)."""

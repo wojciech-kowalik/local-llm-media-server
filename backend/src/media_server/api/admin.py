@@ -3,6 +3,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from media_server.comfy.workflows import MODEL_INFO
 from media_server.container import Container
 from media_server.core.logs import LogViewer
 from media_server.core.net import lan_ip
@@ -37,8 +38,11 @@ def create_router(c: Container) -> APIRouter:
 
     @secured.get("/v1/models")
     def models():
+        """Available models with what each one can do (`description` and `capabilities` extend the OpenAI format)."""
         ids = ["whisper-1", c.settings.whisper_model, *c.workflows.models]
-        return {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "local"} for m in ids]}
+        speech = {"description": "Whisper: speech to text", "capabilities": ["transcription"]}
+        return {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "local", **MODEL_INFO.get(m, speech)}
+                                           for m in ids]}
 
     def address() -> str:
         """Where the UI can be reached from the local network (localhost when bound to loopback only)."""

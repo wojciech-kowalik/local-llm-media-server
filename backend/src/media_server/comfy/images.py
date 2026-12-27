@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from media_server.comfy.service import ComfyService
-from media_server.comfy.workflows import ImageParams, WorkflowFactory
+from media_server.comfy.workflows import EDIT_MODEL, MAX_REFERENCES, ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
 from media_server.core.events import IMAGE, EventBus, RequestFinished
@@ -24,6 +24,18 @@ class ImageJob:
     steps: Optional[int] = None
     cfg: Optional[float] = None
     negative_prompt: Optional[str] = None
+    images: Optional[list[bytes]] = None    # reference images: set = edit request
+
+
+def image_suffix(data: bytes) -> str:
+    """File extension from the content (the client's file name is not trusted)."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    raise ServiceError(400, "reference images must be PNG, JPEG or WEBP")
 
 
 def parse_size(size: str) -> tuple[int, int]:
@@ -45,21 +57,38 @@ class ImageService:
             raise ServiceError(400, "n must be between 1 and 4")
         if job.response_format not in ("b64_json", "url"):
             raise ServiceError(400, "response_format must be b64_json or url")
-        return parse_size(job.size)
+        if job.images is None:
+            if job.model == EDIT_MODEL:
+                raise ServiceError(400, f"{EDIT_MODEL} needs a reference image, use /v1/images/edits")
+            return parse_size(job.size)
+        if not 1 <= len(job.images) <= MAX_REFERENCES:
+            raise ServiceError(400, f"send 1 to {MAX_REFERENCES} reference images")
+        for data in job.images:
+            image_suffix(data)
+        return (0, 0) if job.size == "auto" else parse_size(job.size)
 
     async def generate(self, job: ImageJob, client: str, base_url: str) -> dict:
         w, h = self.validate(job)
-        model = self._workflows.resolve(job.model)
-        builder = self._workflows.create(model)
+        edit = job.images is not None
+        model = EDIT_MODEL if edit else self._workflows.resolve(job.model)     # edits have one model, e.g. "gpt-image-1" -> it
+        builder = self._workflows.editor if edit else self._workflows.create(model)
         seed0 = job.seed if job.seed is not None else random.randrange(2**32)
         data, files = [], []
         t0 = time.time()
-        base = {"client": client, "model": model, "prompt": job.prompt, "size": f"{w}x{h}", "n": job.n, "seed": seed0}
+        base = {"client": client, "model": model, "prompt": job.prompt, "size": f"{w}x{h}" if w else "auto",
+                "n": job.n, "seed": seed0}
+        if edit:
+            base["refs"] = len(job.images)
+        references: list[str] = []
         try:
             async with self._gpu.use(self._comfy):
                 await self._comfy.ensure_started()
+                for image in job.images or []:
+                    name = f"{uuid.uuid4().hex}{image_suffix(image)}"
+                    references.append(await self._comfy.client.upload(image, name))
                 for i in range(job.n):
-                    params = ImageParams(job.prompt, seed0 + i, w, h, job.steps, job.cfg, job.negative_prompt)
+                    params = ImageParams(job.prompt, seed0 + i, w, h, job.steps, job.cfg, job.negative_prompt,
+                                         tuple(references))
                     png = await self._comfy.client.generate(builder.build(params))
                     if job.response_format == "url":
                         name = f"{int(time.time())}_{uuid.uuid4().hex[:8]}.png"
@@ -74,6 +103,9 @@ class ImageService:
             self._bus.publish(RequestFinished(IMAGE, {**base, "ok": False, "took_s": round(time.time() - t0, 1),
                                                       "error": str(getattr(e, "detail", e))[:300]}))
             raise
+        finally:
+            for ref in references:      # reference photos are private: do not keep them in ComfyUI's input folder
+                (self._s.comfy_dir / "input" / ref).unlink(missing_ok=True)
         self._bus.publish(RequestFinished(IMAGE, {**base, "ok": True, "steps": job.steps, "cfg": job.cfg,
                                                   "negative_prompt": job.negative_prompt,
                                                   "took_s": round(time.time() - t0, 1), "files": files}))

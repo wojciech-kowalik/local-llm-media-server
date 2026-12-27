@@ -45,6 +45,7 @@ export interface ImageEntry {
   model: string
   prompt: string
   size: string
+  refs?: number   // edit requests: number of reference images
   n: number
   seed: number
   took_s?: number

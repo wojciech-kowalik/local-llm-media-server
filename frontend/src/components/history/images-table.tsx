@@ -37,7 +37,7 @@ export function ImagesTable() {
               <TableCell className={`whitespace-normal max-md:font-medium ${CELL}`}>{formatTime(e.ts)}</TableCell>
               <TableCell data-label="Client: " className={`text-xs ${META}`}>{e.client || "-"}</TableCell>
               <TableCell data-label="Model: " className={META}>{e.model || "-"}</TableCell>
-              <TableCell data-label="Size: " className={`text-xs whitespace-pre-wrap ${META}`}>{`${e.size || "-"}${e.n > 1 ? ` x${e.n}` : ""}\nseed ${e.seed}`}</TableCell>
+              <TableCell data-label="Size: " className={`text-xs whitespace-pre-wrap ${META}`}>{`${e.size || "-"}${e.n > 1 ? ` x${e.n}` : ""}${e.refs ? `, ${e.refs} ref` : ""}\nseed ${e.seed}`}</TableCell>
               <TableCell data-label="Took: " className={META}>{e.took_s != null ? `${e.took_s} s` : "-"}</TableCell>
               <TableCell className={`whitespace-pre-wrap break-words ${CELL} ${e.ok ? "" : "text-destructive"}`}>
                 {e.ok ? e.prompt : `${e.prompt}\nError: ${e.error}`}

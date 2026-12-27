@@ -54,11 +54,11 @@ class FormatTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    f = WorkflowFactory(ROOT / "workflows_flux.json")
+    f = WorkflowFactory(ROOT.parent / "comfyui" / "workflows")
 
     def test_resolve_unknown_model(self):
         self.assertEqual(self.f.resolve("dall-e-3"), "flux")
-        self.assertEqual(self.f.models, ["flux", "juggernaut", "realvis"])
+        self.assertEqual(self.f.models, ["flux", "juggernaut", "realvis", "qwen-edit"])
 
     def test_defaults_and_overrides(self):
         wf = self.f.create("realvis").build(ImageParams("cat", 7, 512, 512))

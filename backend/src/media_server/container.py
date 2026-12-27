@@ -40,7 +40,7 @@ class Container:
         bus = EventBus()
         whisper, comfy = WhisperEngine(s), ComfyService(s)
         gpu = GpuCoordinator([whisper, comfy], max_queue=s.max_queue)
-        workflows = WorkflowFactory(s.flux_workflow_file)
+        workflows = WorkflowFactory(s.workflows_dir)
         return cls(
             settings=s, auth=ApiKeyAuth(s.api_key), bus=bus, stats=StatsCollector(bus),
             whisper=whisper, comfy=comfy, gpu=gpu, reaper=IdleReaper(gpu), monitor=GpuMonitor(s.whisper_device_index), system=SystemMonitor(),

@@ -26,7 +26,6 @@ cp .env.example .env        # then edit
 ```
 server.py             entry point (used by run.sh and the systemd unit)
 run.sh                loads .env, runs server.py with .venv
-workflows_flux.json   FLUX workflow template (SDXL graphs are built in code)
 src/media_server/
   container.py        composition root: builds every service
   app.py              create_app: wires routers, turns ServiceError into HTTP responses
@@ -48,7 +47,8 @@ logs/, output/        runtime data (gitignored)
   History is stored as lines in `logs/*.log` and rebuilt from them on startup, so changing a log line format breaks
   restore (see the codecs in `core/history.py`).
 - **Errors:** services raise `ServiceError(status, detail, headers)`, keeping them free of FastAPI.
-- **ComfyUI:** unknown model names fall back to `flux`.
+- **ComfyUI:** unknown model names fall back to `flux`; `/v1/images/edits` (reference photos) always uses `qwen-edit`.
+  Model descriptions and capabilities shown by `/v1/models` are `MODEL_INFO` in `comfy/workflows.py`.
 
 ## Running without a GPU
 

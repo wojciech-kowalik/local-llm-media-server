@@ -15,7 +15,7 @@ import httpx
 
 from media_server.comfy.client import ComfyClient
 from media_server.comfy.images import ImageJob, ImageService, parse_size
-from media_server.comfy.workflows import WorkflowFactory
+from media_server.comfy.workflows import ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
 from media_server.core.events import IMAGE, EventBus
@@ -190,6 +190,7 @@ class FakeComfy(GpuResource):
     def __init__(self, fail=None):
         super().__init__(0)
         self.started, self.generated, self.fail = 0, [], fail
+        self.uploaded = []
         self.client = self
 
     active = True
@@ -199,6 +200,10 @@ class FakeComfy(GpuResource):
 
     async def ensure_started(self):
         self.started += 1
+
+    async def upload(self, data, filename):
+        self.uploaded.append(data)
+        return f"llms/{filename}"
 
     async def generate(self, workflow):
         if self.fail:
@@ -213,14 +218,12 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.settings = Settings(root=Path(tmp.name))
         self.settings.ensure_dirs()
-        self.settings.flux_workflow_file.write_text(json.dumps({
-            "4": {"inputs": {}}, "5": {"inputs": {}}, "7": {"inputs": {}}, "8": {"inputs": {}}, "10": {"inputs": {}}}))
         self.bus, self.events = EventBus(), []
         self.bus.subscribe(IMAGE, self.events.append)
 
     def service(self, comfy=None):
         self.comfy = comfy or FakeComfy()
-        return ImageService(self.settings, self.comfy, WorkflowFactory(self.settings.flux_workflow_file),
+        return ImageService(self.settings, self.comfy, WorkflowFactory(self.settings.workflows_dir),
                             GpuCoordinator([self.comfy]), self.bus)
 
     def job(self, **kw):
@@ -272,9 +275,47 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(e["ok"])
         self.assertIn("OOM", e["error"])
 
+    async def test_edit_uploads_references_and_follows_their_size(self):
+        svc = self.service()
+        ref = b"\x89PNG\r\n\x1a\n-ref"
+        r = await svc.generate(self.job(model="gpt-image-1", size="auto", images=[ref, ref]), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual((r["model"], self.comfy.uploaded), ("qwen-edit", [ref, ref]))
+        self.assertTrue(wf["12"]["inputs"]["image"].startswith("llms/"))
+        self.assertEqual(wf["30"]["inputs"]["image2"], ["12", 0])
+        self.assertNotIn("image3", wf["30"]["inputs"])
+        self.assertEqual(wf["40"]["class_type"], "VAEEncode")
+        self.assertEqual((self.events[0].entry["refs"], self.events[0].entry["size"]), (2, "auto"))
+
+    async def test_edit_with_explicit_size_and_reference_cleanup(self):
+        comfy = FakeComfy(fail=ServiceError(502, "OOM"))
+        self.settings = Settings(root=self.settings.root, comfy_dir=self.settings.root)
+        (self.settings.root / "input" / "llms").mkdir(parents=True)
+
+        async def upload(data, filename):
+            (self.settings.root / "input" / "llms" / filename).write_bytes(data)
+            return f"llms/{filename}"
+        comfy.upload = upload
+        with self.assertRaises(ServiceError):
+            await self.service(comfy).generate(self.job(images=[b"\xff\xd8\xff-jpg"]), "c", "http://h/")
+        self.assertEqual(list((self.settings.root / "input" / "llms").iterdir()), [])
+        wf = WorkflowFactory(self.settings.workflows_dir).editor.build(
+            ImageParams("p", 1, 768, 512, references=("llms/a.png",)))
+        self.assertEqual((wf["40"]["inputs"]["width"], wf["40"]["inputs"]["height"]), (768, 512))
+
+    async def test_bad_edit_requests_are_rejected(self):
+        svc = self.service()
+        png = b"\x89PNG\r\n\x1a\n"
+        for bad in (self.job(images=[]), self.job(images=[png] * 4), self.job(images=[b"GIF89a"]),
+                    self.job(model="qwen-edit")):
+            with self.assertRaises(ServiceError) as cm:
+                await svc.generate(bad, "c", "http://h/")
+            self.assertEqual(cm.exception.status, 400)
+        self.assertEqual(self.comfy.started, 0)
+
     async def test_queue_full_is_not_logged_as_a_failed_generation(self):
         comfy = FakeComfy()
-        svc = ImageService(self.settings, comfy, WorkflowFactory(self.settings.flux_workflow_file),
+        svc = ImageService(self.settings, comfy, WorkflowFactory(self.settings.workflows_dir),
                            GpuCoordinator([comfy], max_queue=0), self.bus)
         svc._gpu.use = lambda r: (_ for _ in ()).throw(QueueFull(1))
         with self.assertRaises(QueueFull):

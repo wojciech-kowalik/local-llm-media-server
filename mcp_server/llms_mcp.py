@@ -21,7 +21,8 @@ import httpx
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper) and image generation (FLUX/SDXL) on a GPU server. "
+mcp = FastMCP("llms", instructions="Local speech-to-text (Whisper), image generation (FLUX/SDXL) and image editing from reference photos "
+                                   "(keeps faces, characters and objects) on a GPU server. "
                                    "Requests are queued on one GPU, so image generation can take 20-90 s.")
 
 
@@ -94,7 +95,7 @@ def transcribe_audio(path: str, language: Optional[str] = None, prompt: Optional
         return _call("POST", "/v1/audio/transcriptions", data=data, files={"file": (file.name, f)}).text
 
 
-DEFAULT_SECONDS = {"flux": 60}          # per image when there is no history yet, SDXL models take about 20 s
+DEFAULT_SECONDS = {"flux": 60, "qwen-edit": 60}          # per image when there is no history yet, SDXL models take about 20 s
 COMFY_START_SECONDS = 15
 
 
@@ -113,7 +114,14 @@ def _plan(model: str, n: int, size: str) -> tuple[float, str]:
 
 
 def _generate(body: dict) -> str:
-    result = _call("POST", "/v1/images/generations", json=body).json()
+    return _save(_call("POST", "/v1/images/generations", json=body).json(), body["model"])
+
+
+def _edit(data: dict, files: list) -> str:
+    return _save(_call("POST", "/v1/images/edits", data=data, files=files).json(), data["model"])
+
+
+def _save(result: dict, model: str) -> str:
     out = _settings()[3]
     out.mkdir(parents=True, exist_ok=True)
     public = _public_url()
@@ -123,7 +131,7 @@ def _generate(body: dict) -> str:
         file = out / name
         file.write_bytes(_call("GET", f"/v1/images/files/{name}").content)
         images.append({"url": f"{public}/v1/images/files/{name}", "path": str(file), "seed": item.get("seed")})
-    return json.dumps({"model": result.get("model", body["model"]), "images": images})
+    return json.dumps({"model": result.get("model", model), "images": images})
 
 
 @mcp.tool()
@@ -132,6 +140,8 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
     """Generate images; returns JSON with a download url (from the LLMS server) and the saved file path of each image, not the image data.
 
     Sends progress notifications (0-100 with a stage message) while it works; the percentage is an estimate from earlier requests.
+
+    To keep a face, character or object from an existing picture use edit_image instead.
 
     model: flux (default, best quality, ~60 s) | juggernaut | realvis (SDXL, ~20 s). See list_models.
     size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
@@ -142,12 +152,41 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
     for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
         if v is not None:
             body[k] = v
+    return await _with_progress(ctx, model, n, size, _generate, body)
+
+
+@mcp.tool()
+async def edit_image(image_paths: list[str], prompt: str, ctx: Context, size: str = "auto", n: int = 1,
+                     seed: Optional[int] = None) -> str:
+    """Make a new image from 1-3 reference images, keeping the face, character or objects shown in them.
+
+    Returns JSON like generate_image (download url and saved path of each image) and sends progress notifications.
+
+    image_paths: PNG/JPEG/WEBP files on the machine where this MCP server runs; a path returned by generate_image works.
+    prompt: what to change or what scene to make, e.g. "the same woman sitting in a Paris cafe, keep her face unchanged".
+        With several references call them "image 1", "image 2", "image 3".
+    size: "auto" (default, aspect ratio of the first reference) or WxH, 256-2048 each. n: 1-4 images.
+    """
+    files = []
+    for path in image_paths:
+        file = Path(path).expanduser()
+        if not file.is_file():
+            raise RuntimeError(f"image file not found: {file}")
+        files.append(("image", (file.name, file.read_bytes())))
+    data = {"prompt": prompt, "model": "qwen-edit", "size": size, "n": str(n), "response_format": "url"}
+    if seed is not None:
+        data["seed"] = str(seed)
+    return await _with_progress(ctx, "qwen-edit", n, size, _edit, data, files)
+
+
+async def _with_progress(ctx: Context, model: str, n: int, size: str, work, *args) -> str:
+    """Runs work(*args) in a thread and reports estimated progress until it finishes."""
     try:
         expected, stage = await asyncio.to_thread(_plan, model, n, size)
     except RuntimeError:
         expected, stage = DEFAULT_SECONDS.get(model, 20) * n, "generating"
     await ctx.report_progress(0, 100, f"queued: {stage}")
-    task = asyncio.ensure_future(asyncio.to_thread(_generate, body))
+    task = asyncio.ensure_future(asyncio.to_thread(work, *args))
     start = time.monotonic()
     while not task.done():
         await asyncio.wait({task}, timeout=1.0)
@@ -163,7 +202,7 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
 
 @mcp.tool()
 def list_models() -> str:
-    """List the model ids the server offers (speech-to-text and image models)."""
+    """List the model ids the server offers (speech-to-text, image generation and qwen-edit for reference images)."""
     return json.dumps([m["id"] for m in _call("GET", "/v1/models").json()["data"]])
 
 

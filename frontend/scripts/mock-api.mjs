@@ -7,7 +7,7 @@ const gpu = { index: 0, name: "RTX 4090", mem_used_mb: 8000, mem_total_mb: 24000
 const status = { address: "127.0.0.1:8780", uptime_s: 1234, busy: false, stats: { transcriptions: 40, images: 12, errors: 1 },
   whisper: { model: "large-v3", loaded: true, device: "cuda", compute: "float16", unload_in_s: 120, idle_timeout_s: 300 },
   comfyui: { running: true, port: 8188, last_model: "flux", unload_in_s: 200, idle_timeout_s: 600 },
-  image_models: ["flux", "sdxl"], gpu, gpus: [gpu], system: { cpu: { name: "CPU", threads: 16, util_percent: 10, load_1m: 1 }, ram: { used_mb: 8000, total_mb: 32000 } } }
+  image_models: ["flux", "sdxl", "qwen-edit"], gpu, gpus: [gpu], system: { cpu: { name: "CPU", threads: 16, util_percent: 10, load_1m: 1 }, ram: { used_mb: 8000, total_mb: 32000 } } }
 const now = Date.now() / 1000
 const tr = Array.from({ length: 60 }, (_, i) => ({ ts: now - i * 60, client: "127.0.0.1", file: `a${i}.wav`, ok: true, language: "en", audio_s: 12, took_s: 1.2, queued_s: 0, text: "hello world ".repeat(10) }))
 const im = Array.from({ length: 60 }, (_, i) => ({ ts: now - i * 60, client: "127.0.0.1", ok: true, model: "flux", prompt: "a cat " + i, size: "512x512", n: 1, seed: i, took_s: 9, files: [] }))
