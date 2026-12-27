@@ -79,6 +79,25 @@ class McpToolTests(unittest.TestCase):
         again = json.loads(asyncio.run(llms_mcp.generate_image("fox", FakeContext())))
         self.assertTrue(again["images"][0]["url"].startswith("http://llms.lan:9/v1"))
 
+    def test_edit_image_uploads_references(self):
+        def handle(request):
+            self.requests.append(request)
+            if request.url.path == "/v1/images/edits":
+                return httpx.Response(200, json={"model": "qwen-edit", "data": [{"url": "http://x/v1/images/files/a.png", "seed": 1}]})
+            if request.url.path == "/v1/images/files/a.png":
+                return httpx.Response(200, content=b"\x89PNG")
+            return httpx.Response(200, json={"busy": False, "comfyui": {"running": True}, "entries": [], "address": "http://h"})
+        llms_mcp._transport = httpx.MockTransport(handle)
+        ref = Path(self.tmp.name) / "me.png"
+        ref.write_bytes(b"REFERENCE")
+        out = json.loads(asyncio.run(llms_mcp.edit_image([str(ref)], "in Paris", FakeContext(), seed=2)))
+        self.assertEqual(out["model"], "qwen-edit")
+        req = [r for r in self.requests if r.url.path == "/v1/images/edits"][0]
+        self.assertIn(b"REFERENCE", req.content)
+        self.assertIn(b'name="seed"', req.content)
+        with self.assertRaisesRegex(RuntimeError, "not found"):
+            asyncio.run(llms_mcp.edit_image(["/nope.png"], "x", FakeContext()))
+
     def test_plan_uses_history_and_adds_comfy_start(self):
         llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": False}}))
         self.assertEqual(llms_mcp._plan("flux", 1, "1024x1024"), (55, "starting ComfyUI and generating"))

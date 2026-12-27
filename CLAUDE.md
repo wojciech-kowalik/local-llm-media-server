@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The project is also referred to by the short name **LLMS** (local-llm-media-server); the dashboard header shows `LLMS` at every screen size.
 
-OpenAI-compatible API on one GPU machine: Whisper (speech-to-text, in-process `faster-whisper`) and ComfyUI (images, a managed subprocess), plus a React dashboard. `README.md` has the API reference and all `.env` settings; `INSTRUCTION.md` is the end-user guide.
+OpenAI-compatible API on one GPU machine: Whisper (speech-to-text, in-process `faster-whisper`) and ComfyUI (image generation and reference-image editing, a managed subprocess), plus a React dashboard. `README.md` has the API reference and all `.env` settings; `INSTRUCTION.md` is the end-user guide.
 
 ## Commands
 
@@ -33,7 +33,7 @@ Two path-filtered GitHub workflows. `backend_tests.yml` installs `requirements.t
 - **GPU arbitration (`core/gpu.py`):** `GpuCoordinator` holds one lock. `async with gpu.use(resource)` serializes work, makes every *other* `GpuResource` (`WhisperEngine`, `ComfyService`) free its VRAM, and raises `QueueFull` (503) beyond `MEDIA_MAX_QUEUE`. `IdleReaper` evicts resources idle past their timeout; `unload_in_s()` feeds the dashboard countdown. New GPU-bound features must go through `gpu.use`.
 - **Events:** services publish `RequestFinished` on `EventBus`; `StatsCollector` and `HistoryStore` subscribe. History is persisted as lines in `logs/*.log` and rebuilt from them on startup, so changing a log line format breaks restore (see the codecs in `core/history.py`).
 - **Errors:** services raise `ServiceError(status, detail, headers)` and `app.py` turns it into the HTTP response, so services stay free of FastAPI.
-- **ComfyUI:** `comfy/process.py` starts/stops the subprocess, `client.py` is the HTTP client (queue prompt, poll history, fetch PNG), `workflows.py` builds graphs per model family (`workflows_flux.json` is the FLUX template; SDXL graphs are built in code). Unknown model names fall back to `flux`.
+- **ComfyUI:** `comfy/process.py` starts/stops the subprocess, `client.py` is the HTTP client (queue prompt, poll history, fetch PNG), `workflows.py` fills request values into the pipelines in `comfyui/workflows/*.json` (fixed node ids, see `comfyui/README.md`). `comfyui/` also pins the ComfyUI and custom node commits (`versions.env`), lists the models and holds `setup.sh`; a new model or node goes there too. Unknown model names fall back to `flux`. `/v1/images/edits` always uses `qwen-edit` (`QwenEditWorkflow`): reference images are uploaded into ComfyUI's `input/llms/` and deleted after the request.
 - **Version:** `vite.config.ts` computes `__APP_VERSION__` at build time as semver from the Conventional Commits history plus the short sha (`0.9.0+abc1234`): a breaking change (`!` or `BREAKING CHANGE:`) bumps major, `feat` minor, every other type (`fix`, `docs`, `test`, `ci`, `chore`, ...) patch. So commit types decide the version. The header shows `vX.Y.Z` next to the LLMS name (tooltip has the sha).
 - **Frontend:** `src/api/` is a typed client with no React, `src/context/` holds auth/status/UI state, `src/hooks/` the polling hooks, `src/components/` the UI (`ui/` is shadcn).
   The dev server proxies only the paths listed in `apiPaths` in `vite.config.ts` (`/status /unload /logs /v1 /health`); add any new backend route prefix there. Coverage excludes `components/ui/`, `main.tsx` and test helpers.

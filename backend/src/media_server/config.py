@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]      # backend/ (holds .env, logs/, output/, workflows_flux.json)
+ROOT = Path(__file__).resolve().parents[2]      # backend/ (holds .env, logs/, output/)
+WORKFLOWS_DIR = ROOT.parent / "comfyui" / "workflows"     # versioned pipelines
 
 
 def _env(name: str, default: str) -> str:
@@ -77,8 +78,8 @@ class Settings:
         return Path(os.environ.get("FRONTEND_DIR", self.root.parent / "frontend" / "dist"))
 
     @property
-    def flux_workflow_file(self) -> Path:
-        return self.root / "workflows_flux.json"
+    def workflows_dir(self) -> Path:
+        return WORKFLOWS_DIR
 
     def ensure_dirs(self) -> None:
         self.log_dir.mkdir(exist_ok=True)

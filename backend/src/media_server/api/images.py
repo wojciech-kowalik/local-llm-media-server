@@ -1,12 +1,13 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from media_server.comfy.images import ImageJob
-from media_server.comfy.workflows import DEFAULT_MODEL
+from media_server.comfy.workflows import DEFAULT_MODEL, EDIT_MODEL, MAX_REFERENCES
 from media_server.container import Container
+from media_server.core.errors import ServiceError
 
 
 class ImageRequest(BaseModel):
@@ -27,7 +28,41 @@ def create_router(c: Container) -> APIRouter:
 
     @router.post("/v1/images/generations")
     async def image_generations(req: ImageRequest, request: Request):
+        """Text to image: `flux` (default), `juggernaut` or `realvis`."""
         job = ImageJob(**req.model_dump())
+        return await c.images.generate(job, request.client.host if request.client else "?", str(request.base_url))
+
+    async def read_limited(upload: UploadFile) -> bytes:
+        limit = c.settings.max_upload_mb * 1024 * 1024
+        data = await upload.read(limit + 1 if limit else -1)
+        if limit and len(data) > limit:
+            raise ServiceError(413, f"image is larger than the {c.settings.max_upload_mb} MB limit")
+        return data
+
+    @router.post("/v1/images/edits")
+    async def image_edits(
+        request: Request,
+        prompt: str = Form(...),
+        image: list[UploadFile] = File([]),
+        image_list: list[UploadFile] = File([], alias="image[]"),   # what the openai library sends for a list
+        mask: Optional[UploadFile] = File(None),
+        model: str = Form(EDIT_MODEL),
+        n: int = Form(1),
+        size: str = Form("auto"),
+        response_format: str = Form("b64_json"),
+        seed: Optional[int] = Form(None),
+        steps: Optional[int] = Form(None),
+        cfg: Optional[float] = Form(None),
+    ):
+        """New image from 1-3 reference images (`qwen-edit`): keeps the face, character or objects while the prompt
+        changes the scene. Send `image` (repeatable) or `image[]`; `size` is `auto` (shape of the first image) or WxH."""
+        if mask is not None:
+            raise ServiceError(400, "mask is not supported, describe the change in the prompt")
+        uploads = image + image_list
+        if not 1 <= len(uploads) <= MAX_REFERENCES:
+            raise ServiceError(400, f"send 1 to {MAX_REFERENCES} reference images")
+        job = ImageJob(prompt=prompt, model=model, n=n, size=size, response_format=response_format, seed=seed,
+                       steps=steps, cfg=cfg, images=[await read_limited(u) for u in uploads])
         return await c.images.generate(job, request.client.host if request.client else "?", str(request.base_url))
 
     @router.get("/v1/images/files/{name}")

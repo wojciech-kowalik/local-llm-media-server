@@ -11,7 +11,7 @@
 [![Frontend tests](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/frontend.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
 [![Frontend coverage](https://raw.githubusercontent.com/wojciech-kowalik/local-llm-media-server/badges/frontend-coverage.svg)](https://github.com/wojciech-kowalik/local-llm-media-server/actions/workflows/frontend_tests.yml)
 
-OpenAI-compatible REST API on one machine: Whisper (speech-to-text) + ComfyUI (images), with a web dashboard.
+OpenAI-compatible REST API on one machine: Whisper (speech-to-text) + ComfyUI (images: generation and editing from reference photos), with a web dashboard.
 Point any OpenAI client (e.g. the Hermes agent, see `INSTRUCTION.md`) at `http://<machine-ip>:8780/v1`.
 
 ```
@@ -69,7 +69,7 @@ Notes: on Apple Silicon use an arm64 Python (`onnxruntime` has no x86_64 macOS w
 
 How it works: one GPU, so requests are queued and run one at a time. Whisper loads on the first recording and unloads after
 `WHISPER_IDLE_UNLOAD` s (600). ComfyUI starts on the first image request and stops after `COMFY_IDLE_STOP` s (600).
-When the task type changes, the other side frees its VRAM. Requires ComfyUI in `COMFY_DIR` (default `~/ComfyUI`) with the models.
+When the task type changes, the other side frees its VRAM. Requires ComfyUI in `COMFY_DIR` (default `~/ComfyUI`) with the models; `./comfyui/setup.sh` installs it with pinned versions, and the pipelines live in `comfyui/workflows/` (see `comfyui/README.md`).
 
 ## Configuration (`backend/.env`)
 
@@ -93,8 +93,9 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 |---|---|---|
 | POST | `/v1/audio/transcriptions` | transcription (multipart) |
 | POST | `/v1/images/generations` | image generation (JSON) |
+| POST | `/v1/images/edits` | new image from 1-3 reference images (multipart) |
 | GET | `/v1/images/files/{name}` | download an image made with `response_format=url` |
-| GET | `/v1/models` | `whisper-1`, `large-v3`, `flux`, `juggernaut`, `realvis` |
+| GET | `/v1/models` | `whisper-1`, `large-v3`, `flux`, `juggernaut`, `realvis`, `qwen-edit`, each with `description` and `capabilities` |
 | GET | `/status` | uptime, busy, counters, Whisper/ComfyUI state, `gpu` and `gpus`, `system` (CPU name, threads, load; RAM; read from `/proc`) |
 | GET | `/logs/whisper?n=50`, `/logs/images?n=50` | recent requests (newest first, max 200 and 20 KB per response, restored from the log files after a restart) |
 | GET | `/logs/{whisper,server,comfyui}/tail?n=200` | log tail |
@@ -113,18 +114,36 @@ curl -s http://localhost:8780/v1/audio/transcriptions -H "Authorization: Bearer 
 **Images** fields: `prompt` (required), `model` (`flux` default | `juggernaut` | `realvis`; unknown names fall back to `flux`), `n` 1-4,
 `size` `WxH` (256-2048, default 1024x1024), `response_format` `b64_json` (default) | `url`. Extensions (pass via `extra_body` in the `openai` library):
 `seed`, `steps` (20 flux / 28 SDXL), `cfg` (3.5 / 5.0), `negative_prompt` (SDXL only). Response: `{"created", "model", "data": [{"b64_json" | "url", "seed"}]}`.
-Errors: `400` bad parameters, `422` missing prompt, `502` ComfyUI crashed, `503` queue full, `504` timeout. On an RTX 3060 SDXL takes about 20 s and FLUX about 60 s per image (+15 s if ComfyUI must start).
+Errors: `400` bad parameters, `422` missing prompt, `502` ComfyUI crashed, `503` queue full, `504` timeout. On an RTX 3060 SDXL takes about 20 s and FLUX and `qwen-edit` about 60 s per image (+15 s if ComfyUI must start).
+
+**Edits** (keep a face, character or object from reference photos) use Qwen-Image-Edit 2511 (`qwen-edit`; any other `model` name maps to it). Multipart fields: `image` (1-3 files, PNG/JPEG/WEBP, repeat the field or send `image[]`), `prompt` (what to change; with several images call them "image 1", "image 2"), `size` (`auto` default = aspect ratio of the first image at about 1 MP, or `WxH`), `n`, `response_format`, `seed`, `steps` (4), `cfg` (1.0). `mask` is not supported. Uploaded images are deleted from ComfyUI after the request; results are kept like other generated images.
+
+```bash
+curl -s http://localhost:8780/v1/images/edits -H "Authorization: Bearer $KEY" \
+  -F image=@me.jpg -F image=@jacket.jpg -F response_format=url \
+  -F prompt="The person from image 1 wearing the jacket from image 2, walking in Paris. Keep the face unchanged."
+```
+
+It needs the ComfyUI-GGUF custom node and these files in `COMFY_DIR/models` (about 23 GB):
+
+| Folder | File | From (huggingface.co) |
+|---|---|---|
+| `unet/` | `qwen-image-edit-2511-Q4_K_M.gguf` | `unsloth/Qwen-Image-Edit-2511-GGUF` |
+| `text_encoders/` | `qwen_2.5_vl_7b_fp8_scaled.safetensors` | `Comfy-Org/Qwen-Image_ComfyUI`, `split_files/text_encoders/` |
+| `vae/` | `qwen_image_vae.safetensors` | `Comfy-Org/Qwen-Image_ComfyUI`, `split_files/vae/` |
+| `loras/` | `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `lightx2v/Qwen-Image-Edit-2511-Lightning` |
 
 ```python
 from openai import OpenAI
 c = OpenAI(base_url="http://localhost:8780/v1", api_key="none")   # any non-empty text while auth is off
 c.audio.transcriptions.create(model="whisper-1", file=open("recording.wav", "rb"), language="pl")
 c.images.generate(model="flux", prompt="red fox in snow", extra_body={"seed": 42, "steps": 25})
+c.images.edit(model="qwen-edit", image=[open("me.jpg", "rb")], prompt="same person as an astronaut")
 ```
 
 ## MCP server for agents
 
-`mcp_server/` is an MCP server (transcribe, generate images, status, unload) for agents such as Hermes; see `mcp_server/README.md` for the Hermes config.
+`mcp_server/` is an MCP server (transcribe, generate and edit images, status, unload) for agents such as Hermes; see `mcp_server/README.md` for the Hermes config.
 
 ## Dashboard
 
