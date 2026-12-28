@@ -18,7 +18,7 @@ from media_server.comfy import files
 from media_server.comfy.client import ComfyClient
 from media_server.comfy.images import ImageJob, ImageService, parse_size
 from media_server.comfy.loras import LoraCatalog
-from media_server.comfy.workflows import ImageParams, WorkflowFactory
+from media_server.comfy.workflows import LIGHTNING_LORA, ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
 from media_server.core.events import IMAGE, EventBus
@@ -328,8 +328,8 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
 
     # --- LoRA (#30) ---
 
-    def install_loras(self, *names):
-        folder = self.settings.loras_dir
+    def install_loras(self, *names, family="sdxl"):
+        folder = self.settings.loras_dir / family
         folder.mkdir(parents=True, exist_ok=True)
         for n in names:
             (folder / n).write_bytes(b"x")
@@ -347,7 +347,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
                                           "c", "http://h/")
         wf = self.comfy.generated[0]
         self.assertEqual(r["model"], "realvis")
-        self.assertEqual(wf["10"]["inputs"], {"model": ["1", 0], "clip": ["1", 1], "lora_name": "a.safetensors",
+        self.assertEqual(wf["10"]["inputs"], {"model": ["1", 0], "clip": ["1", 1], "lora_name": "sdxl/a.safetensors",
                                               "strength_model": 0.8, "strength_clip": 0.8})
         self.assertEqual((wf["11"]["inputs"]["model"], wf["11"]["inputs"]["clip"], wf["11"]["inputs"]["strength_model"]),
                          (["10", 0], ["10", 1], 1.5))
@@ -368,11 +368,11 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cm.exception.status, 422, loras)
         self.assertEqual((self.comfy.started, self.events), (0, []))
 
-    async def test_loras_are_refused_for_flux_unknown_models_and_edits(self):
+    async def test_loras_are_refused_for_flux_and_unknown_models_and_sdxl_files_for_edits(self):
         self.install_loras("a.safetensors")
         svc = self.service()
         for bad in (self.job(loras=[{"name": "a.safetensors"}]), self.job(model="dall-e-3", loras=[{"name": "a.safetensors"}]),
-                    self.job(images=[b"\x89PNG\r\n\x1a\n"], loras=[{"name": "a.safetensors"}])):
+                    self.job(images=[b"\x89PNG\r\n\x1a\n"], loras=[{"name": "a.safetensors"}])):     # an sdxl file
             with self.assertRaises(ServiceError) as cm:
                 await svc.generate(bad, "c", "http://h/")
             self.assertEqual(cm.exception.status, 422)
@@ -381,8 +381,8 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_catalog_lists_only_safetensors_and_reads_the_base_model(self):
         self.install_loras("b.safetensors", "a.safetensors", "notes.txt", "x.ckpt")
         header = json.dumps({"__metadata__": {"ss_base_model_version": "sd_v1"}}).encode()
-        (self.settings.loras_dir / "sd15.safetensors").write_bytes(len(header).to_bytes(8, "little") + header)
-        (self.settings.loras_dir / "sub").mkdir()
+        (self.settings.loras_dir / "sdxl" / "sd15.safetensors").write_bytes(len(header).to_bytes(8, "little") + header)
+        (self.settings.loras_dir / "sdxl" / "sub").mkdir()
         cat = LoraCatalog(self.settings.loras_dir)
         self.assertEqual([(m["id"], m["base_model"]) for m in cat.list()],
                          [("a.safetensors", None), ("b.safetensors", None), ("sd15.safetensors", "sd_v1")])
@@ -390,6 +390,18 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
             cat.resolve([{"name": "sd15.safetensors"}])
         self.assertEqual(cm.exception.status, 422)
         self.assertEqual(LoraCatalog(self.settings.root / "missing").list(), [])
+
+    async def test_edit_loras_are_chained_after_lightning(self):
+        self.install_loras("q.safetensors", LIGHTNING_LORA, family="qwen")
+        svc = self.service()
+        self.assertEqual([(m["id"], m["family"]) for m in svc.loras.list()], [("q.safetensors", "qwen")])
+        await svc.generate(self.job(images=[b"\x89PNG\r\n\x1a\n"], loras=[{"name": "q.safetensors", "weight": 1.0}]),
+                           "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(wf["80"]["inputs"], {"model": ["6", 0], "lora_name": "qwen/q.safetensors", "strength_model": 1.0})
+        self.assertEqual(wf["50"]["inputs"]["model"], ["80", 0])
+        self.assertEqual(wf["6"]["inputs"]["lora_name"], f"qwen/{LIGHTNING_LORA}")
+        self.assertEqual(self.events[0].entry["loras"], [{"name": "q.safetensors", "weight": 1.0}])
 
     # --- flux parameters (#31) ---
 

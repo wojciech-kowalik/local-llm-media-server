@@ -60,7 +60,7 @@ class ComfyClient:
                     if node["class_type"] in ("CheckpointLoaderSimple", "UnetLoaderGGUF"):
                         model = inputs.get("ckpt_name") or inputs.get("unet_name")
                     elif node["class_type"] in ("LoraLoader", "LoraLoaderModelOnly"):
-                        loras.append({"name": inputs["lora_name"], "weight": inputs["strength_model"]})
+                        loras.append({"name": inputs["lora_name"].rsplit("/", 1)[-1], "weight": inputs["strength_model"]})
             return model, loras
         except (httpx.HTTPError, KeyError, IndexError, ValueError):
             return None, []

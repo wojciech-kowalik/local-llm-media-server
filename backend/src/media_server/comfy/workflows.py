@@ -12,6 +12,8 @@ SDXL_NEGATIVE = "blurry, low quality, deformed, text, watermark"
 DEFAULT_MODEL = "flux"
 EDIT_MODEL = "qwen-edit"          # instruction editing that keeps faces / objects from reference images
 MAX_REFERENCES = 3
+# part of the qwen-edit graph itself, so it is not offered as a selectable LoRA
+LIGHTNING_LORA = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 
 
 # What each image model can do; served by /v1/models
@@ -20,7 +22,7 @@ MODEL_INFO = {
     "juggernaut": {"description": "Juggernaut XL: fast general purpose text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
     "realvis": {"description": "RealVisXL: fast photorealistic text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
     EDIT_MODEL: {"description": f"Qwen-Image-Edit 2511: new image from 1-{MAX_REFERENCES} reference images, keeping faces, "
-                                "characters and objects", "capabilities": ["image_edit", "reference_images"]},
+                                "characters and objects", "capabilities": ["image_edit", "reference_images", "loras"]},
 }
 
 
@@ -34,7 +36,7 @@ class ImageParams:
     cfg: Optional[float] = None
     negative_prompt: Optional[str] = None
     references: tuple[str, ...] = ()     # ComfyUI input file names (editing only); width/height 0 = follow the first one
-    loras: tuple[tuple[str, float], ...] = ()     # (file name, weight), SDXL only
+    loras: tuple[tuple[str, float], ...] = ()     # (path under models/loras, weight), SDXL and qwen-edit
 
 
 class WorkflowBuilder(ABC):
@@ -117,6 +119,13 @@ class QwenEditWorkflow(TemplateWorkflow):
         wf["31"]["inputs"]["prompt"] = p.negative_prompt or ""
         if p.width and p.height:     # otherwise the template's VAEEncode: the size of the first reference
             wf["40"] = {"class_type": "EmptySD3LatentImage", "inputs": {"width": p.width, "height": p.height, "batch_size": 1}}
+        model = ["6", 0]
+        for i, (name, weight) in enumerate(p.loras):      # chain after the built-in Lightning LoRA
+            node = str(80 + i)
+            wf[node] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": model, "lora_name": name,
+                                                                         "strength_model": weight}}
+            model = [node, 0]
+        wf["50"]["inputs"]["model"] = model
         wf["50"]["inputs"].update(seed=p.seed, steps=p.steps or self.default_steps, cfg=p.cfg or self.default_cfg)
         return wf
 
