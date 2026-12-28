@@ -57,7 +57,9 @@ class TemplateWorkflow(WorkflowBuilder):
 
 
 class FluxWorkflow(TemplateWorkflow):
-    default_steps, default_cfg = 20, 3.5
+    def __init__(self, template: Path, steps: int = 20, cfg: float = 3.5):
+        super().__init__(template)
+        self.default_steps, self.default_cfg = steps, cfg
 
     def build(self, p: ImageParams) -> dict:
         wf = self._load()
@@ -110,9 +112,9 @@ class QwenEditWorkflow(TemplateWorkflow):
 
 
 class WorkflowFactory:
-    def __init__(self, templates: Path):
+    def __init__(self, templates: Path, flux_steps: int = 20, flux_cfg: float = 3.5):
         self._builders: dict[str, WorkflowBuilder] = {
-            "flux": FluxWorkflow(templates / "flux.json"),
+            "flux": FluxWorkflow(templates / "flux.json", flux_steps, flux_cfg),
             **{m: SdxlWorkflow(templates / "sdxl.json", m) for m in SDXL_CHECKPOINTS}}
         self._editor = QwenEditWorkflow(templates / f"{EDIT_MODEL}.json")
 

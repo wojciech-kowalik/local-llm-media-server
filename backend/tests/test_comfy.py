@@ -313,6 +313,37 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cm.exception.status, 400)
         self.assertEqual(self.comfy.started, 0)
 
+    # --- flux parameters (#31) ---
+
+    async def test_flux_steps_and_cfg_reach_the_workflow_and_the_log(self):
+        await self.service().generate(self.job(steps=30, cfg=4.0), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual((wf["8"]["inputs"]["steps"], wf["5"]["inputs"]["guidance"]), (30, 4.0))
+        e = self.events[0].entry
+        self.assertEqual((e["steps"], e["cfg"]), (30, 4.0))
+
+    async def test_defaults_are_logged_as_what_really_ran(self):
+        await self.service().generate(self.job(), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual((wf["8"]["inputs"]["steps"], wf["5"]["inputs"]["guidance"]), (20, 3.5))
+        self.assertEqual((self.events[0].entry["steps"], self.events[0].entry["cfg"]), (20, 3.5))
+        await self.service().generate(self.job(model="juggernaut"), "c", "http://h/")
+        self.assertEqual((self.events[1].entry["steps"], self.events[1].entry["cfg"]), (28, 5.0))
+
+    def test_flux_defaults_can_be_configured(self):
+        wf = WorkflowFactory(self.settings.workflows_dir, flux_steps=30, flux_cfg=3.0).create("flux").build(
+            ImageParams("p", 1, 512, 512))
+        self.assertEqual((wf["8"]["inputs"]["steps"], wf["5"]["inputs"]["guidance"]), (30, 3.0))
+        self.assertEqual((Settings().flux_steps, Settings().flux_guidance), (20, 3.5))
+
+    async def test_steps_and_cfg_are_bounded(self):
+        svc = self.service()
+        for bad in (self.job(steps=0), self.job(steps=1000), self.job(cfg=0), self.job(cfg=-1), self.job(cfg=99)):
+            with self.assertRaises(ServiceError) as cm:
+                await svc.generate(bad, "c", "http://h/")
+            self.assertEqual(cm.exception.status, 400)
+        self.assertEqual(self.comfy.started, 0)
+
     async def test_queue_full_is_not_logged_as_a_failed_generation(self):
         comfy = FakeComfy()
         svc = ImageService(self.settings, comfy, WorkflowFactory(self.settings.workflows_dir),
@@ -321,6 +352,8 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(QueueFull):
             await svc.generate(self.job(), "c", "http://h/")
         self.assertEqual(self.events, [])
+
+
 
 
 if __name__ == "__main__":

@@ -50,6 +50,8 @@ export interface ImageEntry {
   seed: number
   took_s?: number
   files?: string[]
+  steps?: number
+  cfg?: number
   error?: string
 }
 
