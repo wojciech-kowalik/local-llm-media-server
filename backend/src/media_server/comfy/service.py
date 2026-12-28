@@ -36,4 +36,5 @@ class ComfyService(GpuResource):
 
     def info(self) -> dict:
         running = self.process.running
-        return {"running": running, "port": self.port, "last_model": self.client.last_model() if running else None}
+        model, loras = self.client.last_used() if running else (None, [])
+        return {"running": running, "port": self.port, "last_model": model, "last_loras": loras}

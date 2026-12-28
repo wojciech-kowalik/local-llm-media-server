@@ -56,7 +56,15 @@ describe("ModelsCard", () => {
   it("falls back to dashes while status is loading", () => {
     status = undefined
     render(<ModelsCard />)
-    expect(screen.getAllByText("-")).toHaveLength(2)
+    expect(screen.getAllByText("-")).toHaveLength(3)
+  })
+
+  it("lists the LoRAs of the last generation with their weights", () => {
+    status = makeStatus({
+      comfyui: { ...makeStatus().comfyui, last_loras: [{ name: "add-detail-xl.safetensors", weight: 0.8 }] },
+    })
+    render(<ModelsCard />)
+    expect(screen.getByText("add-detail-xl (0.8)")).toBeTruthy()
   })
 })
 

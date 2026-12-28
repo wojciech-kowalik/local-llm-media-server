@@ -162,7 +162,7 @@ class FreeAndLastModelTests(MockedHttpTestCase):
             for p in mock_comfy(lambda req, h=hist(node): httpx.Response(200, json=h)):
                 p.start()
                 self.addCleanup(p.stop)
-            self.assertEqual(self.client().last_model(), expected)
+            self.assertEqual(self.client().last_used(), (expected, []))
             patch.stopall()
 
     def test_last_model_is_none_on_errors_and_garbage(self):
@@ -171,8 +171,18 @@ class FreeAndLastModelTests(MockedHttpTestCase):
                         lambda req: (_ for _ in ()).throw(httpx.ConnectError("down"))):
             for p in mock_comfy(handler):
                 p.start()
-            self.assertIsNone(self.client().last_model())
+            self.assertEqual(self.client().last_used(), (None, []))
             patch.stopall()
+
+    def test_last_used_lists_the_loras_of_the_workflow(self):
+        graph = {"1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sdxl.safetensors"}},
+                 "10": {"class_type": "LoraLoader", "inputs": {"lora_name": "a.safetensors", "strength_model": 0.8}},
+                 "11": {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": "b.safetensors", "strength_model": 1.0}}}
+        for p in mock_comfy(lambda req: httpx.Response(200, json={"1": {"prompt": [0, "id", graph]}})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertEqual(self.client().last_used(), ("sdxl.safetensors", [{"name": "a.safetensors", "weight": 0.8},
+                                                                          {"name": "b.safetensors", "weight": 1.0}]))
 
 
 class ParseSizeTests(unittest.TestCase):

@@ -18,7 +18,7 @@ export interface ServerStatus {
   busy: boolean
   stats: { transcriptions: number; images: number; errors: number }
   whisper: { model: string; loaded: boolean; device: string; compute: string; unload_in_s: number | null; idle_timeout_s: number }
-  comfyui: { running: boolean; port: number; last_model: string | null; unload_in_s: number | null; idle_timeout_s: number }
+  comfyui: { running: boolean; port: number; last_model: string | null; last_loras?: { name: string; weight: number }[]; unload_in_s: number | null; idle_timeout_s: number }
   image_models: string[]
   gpu: GpuInfo | null
   gpus: GpuInfo[]
