@@ -42,6 +42,24 @@ describe("ApiClient", () => {
     expect(sentHeaders().get("Content-Type")).toBe("application/json")
   })
 
+  it("deletes an image by encoded name and treats 404 as done", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await new ApiClient("k").deleteImage("a b.png")
+    const [path, init] = fetchMock.mock.calls[0]
+    expect([path, init.method]).toEqual(["/v1/images/files/a%20b.png", "DELETE"])
+    fetchMock.mockResolvedValue(reply(404, { detail: "not found" }))
+    await expect(new ApiClient("").deleteImage("gone.png")).resolves.toBeUndefined()
+    fetchMock.mockResolvedValue(reply(500, { detail: "disk error" }))
+    await expect(new ApiClient("").deleteImage("a.png")).rejects.toMatchObject({ status: 500, message: "disk error" })
+  })
+
+  it("purges with confirm set", async () => {
+    fetchMock.mockResolvedValue(reply(200, { deleted: 3 }))
+    expect(await new ApiClient("").purgeImages("all")).toEqual({ deleted: 3 })
+    const [path, init] = fetchMock.mock.calls[0]
+    expect([path, init.method, init.body]).toEqual(["/v1/images/purge", "POST", '{"kind":"all","confirm":true}'])
+  })
+
   it("on 401 calls onUnauthorized and explains why", async () => {
     fetchMock.mockResolvedValue(reply(401, { detail: "invalid or missing API key" }))
     const onUnauthorized = vi.fn()

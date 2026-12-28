@@ -18,7 +18,7 @@ from media_server.config import Settings
 from media_server.core.errors import ServiceError
 from media_server.core.gpu import GpuCoordinator, GpuResource
 from media_server.core.history import image_history
-from media_server.core.events import EventBus
+from media_server.core.events import IMAGE, EventBus, RequestFinished
 from media_server.whisper.engine import Segment, Transcript
 
 
@@ -123,7 +123,7 @@ class ApiTestBase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.settings = Settings(root=Path(self._tmp.name), api_key=self.API_KEY, max_upload_mb=self.MAX_UPLOAD_MB,
+        self.settings = Settings(root=Path(self._tmp.name), comfy_dir=Path(self._tmp.name) / "comfy", api_key=self.API_KEY, max_upload_mb=self.MAX_UPLOAD_MB,
                                  host="127.0.0.1")
         self.settings.ensure_dirs()
         self.app = create_app(self.settings)
@@ -201,6 +201,9 @@ class AuthTests(ApiTestBase):
 
     def test_transcription_and_image_endpoints_are_protected(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={"prompt": "x"}).status_code, 401)
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 401)
+        self.assertEqual(self.client.post("/v1/images/purge", json={"confirm": True}).status_code, 401)
+        self.assertEqual(self.client.get("/v1/loras").status_code, 401)
         files = {"file": ("a.wav", b"123", "audio/wav")}
         self.assertEqual(self.client.post("/v1/audio/transcriptions", files=files).status_code, 401)
 
@@ -283,6 +286,86 @@ class ImageApiTests(ApiTestBase):
             r = self.client.get(f"/v1/images/files/{p}")
             self.assertEqual(r.status_code, 404, p)
             self.assertNotIn("top secret", r.text)
+
+    def make(self, name, age_s=0):
+        p = self.settings.out_dir / name
+        p.write_bytes(b"\x89PNG")
+        os.utime(p, (time.time() - age_s,) * 2)
+
+    def test_delete_one_image(self):
+        self.make("a.png")
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 204)
+        self.assertEqual(self.client.get("/v1/images/files/a.png").status_code, 404)
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 404)
+
+    def test_delete_validates_the_name(self):
+        (self.settings.root / "secret.png").write_bytes(b"x")
+        (self.settings.out_dir / "notes.txt").write_text("keep")
+        for p in ("..", ".hidden.png", "notes.txt", "..%2Fsecret.png", "%2e%2e%2fsecret.png", "a%5Cb.png"):
+            self.assertIn(self.client.delete(f"/v1/images/files/{p}").status_code, (400, 404, 422), p)
+        self.assertTrue((self.settings.root / "secret.png").exists())
+        self.assertTrue((self.settings.out_dir / "notes.txt").exists())
+        self.assertEqual(self.client.delete("/v1/images/files/.hidden.png").status_code, 400)
+        self.assertEqual(self.client.delete("/v1/images/files/notes.txt").status_code, 400)
+
+    def test_purge_needs_confirm_and_respects_kind_and_age(self):
+        for name, age in (("new.png", 0), ("old.png", 5000), ("upload_a.png", 5000)):
+            self.make(name, age)
+        post = lambda **kw: self.client.post("/v1/images/purge", json=kw)
+        self.assertEqual(post(kind="all").status_code, 422)
+        self.assertEqual(post(kind="all", confirm=False).status_code, 422)
+        self.assertEqual(post(kind="bogus", confirm=True).status_code, 422)
+        self.assertEqual(len(list(self.settings.out_dir.iterdir())), 3)
+        r = post(kind="generated", older_than_s=1000, confirm=True)
+        self.assertEqual((r.status_code, r.json()), (200, {"deleted": 1, "names": ["old.png"]}))
+        self.assertEqual(post(kind="uploads", confirm=True).json()["names"], ["upload_a.png"])
+        self.assertEqual([p.name for p in self.settings.out_dir.iterdir()], ["new.png"])
+
+    def test_deleted_files_are_flagged_in_the_image_log(self):
+        self.make("a.png")
+        self.make("b.png")
+        self.c.bus.publish(RequestFinished(IMAGE, {"ok": True, "prompt": "x", "files": ["a.png", "b.png"]}))
+        self.client.delete("/v1/images/files/a.png")
+        e = self.client.get("/logs/images").json()["entries"][0]
+        self.assertEqual((e["files"], e["deleted"]), (["b.png"], ["a.png"]))
+
+    def test_retention_removes_old_generated_images_on_access(self):
+        self.settings = Settings(root=self.settings.root, comfy_dir=self.settings.comfy_dir, image_retention_days=1)
+        client = TestClient(create_app(self.settings))
+        self.make("old.png", 3 * 86400)
+        self.make("fresh.png")
+        self.assertEqual(client.get("/v1/images/files/old.png").status_code, 404)
+        self.assertEqual(client.get("/v1/images/files/fresh.png").status_code, 200)
+
+    def test_lists_only_safetensors_loras(self):
+        self.assertEqual(self.client.get("/v1/loras").json()["data"], [])
+        folder = self.settings.loras_dir
+        folder.mkdir(parents=True)
+        for n in ("b.safetensors", "a.safetensors", "x.ckpt", "readme.txt"):
+            (folder / n).write_bytes(b"x")
+        data = self.client.get("/v1/loras").json()
+        self.assertEqual([m["id"] for m in data["data"]], ["a.safetensors", "b.safetensors"])
+        self.assertEqual((data["max_per_request"], data["max_weight"]), (3, 2.0))
+
+    def test_generation_with_loras_reaches_the_service_and_bad_ones_are_422(self):
+        self.settings.loras_dir.mkdir(parents=True)
+        (self.settings.loras_dir / "a.safetensors").write_bytes(b"x")
+        seen = []
+
+        async def generate(job, client, base):
+            seen.append(job.loras)
+            return {"data": []}
+        real = self.c.images.generate
+        self.c.images.generate = generate
+        r = self.client.post("/v1/images/generations", json={"prompt": "x", "model": "juggernaut",
+                                                             "loras": [{"name": "a.safetensors"}]})
+        self.assertEqual((r.status_code, seen), (200, [[{"name": "a.safetensors", "weight": 0.8}]]))
+        self.c.images.generate = real
+        for loras in ([{"name": "../a.safetensors"}], [{"name": "a.safetensors", "weight": 5}]):
+            r = self.client.post("/v1/images/generations", json={"prompt": "x", "model": "juggernaut", "loras": loras})
+            self.assertEqual(r.status_code, 422, loras)
+        r = self.client.post("/v1/images/generations", json={"prompt": "x", "loras": [{"name": "a.safetensors"}]})
+        self.assertEqual(r.status_code, 422)          # flux
 
     def test_prompt_is_required(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={}).status_code, 422)

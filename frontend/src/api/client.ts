@@ -1,4 +1,4 @@
-import type { ImageEntry, LogName, ServerStatus, TranscriptionEntry, UnloadTarget } from "./types"
+import type { ImageEntry, LogName, PurgeKind, ServerStatus, TranscriptionEntry, UnloadTarget } from "./types"
 
 export class ApiError extends Error {
   readonly status: number
@@ -43,6 +43,14 @@ export class ApiClient {
   logTail = (name: LogName, n: number) => this.json<{ lines: string[] }>(`/logs/${name}/tail?n=${n}`).then((d) => d.lines)
   unload = (target: UnloadTarget) =>
     this.json<{ unloaded: string[] }>("/unload", { method: "POST", body: JSON.stringify({ target }) })
+
+  deleteImage = async (name: string) => {
+    const res = await this.raw(`/v1/images/files/${encodeURIComponent(name)}`, { method: "DELETE" })
+    // 404: already gone, which is what the caller wanted
+    if (!res.ok && res.status !== 404) throw new ApiError(res.status, (await res.json().catch(() => ({}))).detail ?? res.statusText)
+  }
+  purgeImages = (kind: PurgeKind) =>
+    this.json<{ deleted: number }>("/v1/images/purge", { method: "POST", body: JSON.stringify({ kind, confirm: true }) })
 
   /** Images need the Authorization header, so they are fetched as a blob and opened via an object URL. */
   async imageBlobUrl(name: string): Promise<string> {

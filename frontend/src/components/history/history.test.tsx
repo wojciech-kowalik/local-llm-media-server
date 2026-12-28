@@ -11,13 +11,16 @@ let transcriptions: TranscriptionEntry[] = []
 let images: ImageEntry[] = []
 let loading = false
 const imageBlobUrl = vi.fn()
+const deleteImage = vi.fn()
+const purgeImages = vi.fn()
+const refresh = vi.fn()
 const setHistoryTab = vi.fn()
 let historyTab = "transcriptions"
 vi.mock("@/hooks/use-history", () => ({
   useTranscriptions: () => ({ data: transcriptions, loading }),
-  useImages: () => ({ data: images, loading }),
+  useImages: () => ({ data: images, loading, refresh }),
 }))
-vi.mock("@/context/auth-context", () => ({ useAuth: () => ({ client: { imageBlobUrl } }) }))
+vi.mock("@/context/auth-context", () => ({ useAuth: () => ({ client: { imageBlobUrl, deleteImage, purgeImages } }) }))
 vi.mock("@/context/ui-context", () => ({ useUi: () => ({ historyTab, setHistoryTab }) }))
 
 const tr = (o: Partial<TranscriptionEntry> = {}): TranscriptionEntry =>
@@ -128,10 +131,48 @@ describe("ImagesTable", () => {
     expect(screen.getAllByRole("button", { name: "Open" })).toHaveLength(2)
   })
 
-  it("shows the steps and cfg of a request", () => {
-    images = [img({ steps: 28, cfg: 5 })]
+  it("shows the steps, cfg and LoRAs of a request", () => {
+    images = [img({ steps: 28, cfg: 5, loras: [{ name: "detail.safetensors", weight: 0.8 }] })]
     render(<ImagesTable />)
     expect(screen.getByText(/steps 28, cfg 5/)).toBeTruthy()
+    expect(screen.getByText(/LoRA: detail.safetensors x0.8/)).toBeTruthy()
+  })
+
+  it("deletes one image and refreshes the list", async () => {
+    deleteImage.mockResolvedValue(undefined)
+    images = [img({ files: ["a.png", "b.png"] })]
+    render(<ImagesTable />)
+    await userEvent.click(screen.getByRole("button", { name: "Delete b.png" }))
+    expect(deleteImage).toHaveBeenCalledWith("b.png")
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it("keeps the list when a delete fails", async () => {
+    deleteImage.mockRejectedValue(new Error("boom"))
+    images = [img({ files: ["a.png"] })]
+    render(<ImagesTable />)
+    await userEvent.click(screen.getByRole("button", { name: "Delete a.png" }))
+    await waitFor(() => expect(deleteImage).toHaveBeenCalled())
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it("marks entries whose images were deleted", () => {
+    images = [img({ files: [], deleted: ["a.png"] })]
+    render(<ImagesTable />)
+    expect(screen.getByText("1 deleted")).toBeTruthy()
+  })
+
+  it("deletes everything only after confirmation", async () => {
+    purgeImages.mockResolvedValue({ deleted: 2 })
+    render(<ImagesTable />)
+    await userEvent.click(screen.getByRole("button", { name: "Delete all images" }))
+    expect(purgeImages).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }))
+    expect(purgeImages).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: "Delete all images" }))
+    await userEvent.click(await screen.findByRole("button", { name: "Delete all" }))
+    await waitFor(() => expect(purgeImages).toHaveBeenCalledWith("all"))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
   })
 
   it("renders a failed generation with its error", () => {

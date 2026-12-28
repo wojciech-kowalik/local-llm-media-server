@@ -1,17 +1,29 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from media_server.comfy import uploads
+from media_server.comfy import files, uploads
 from media_server.comfy.images import ImageJob
+from media_server.comfy.loras import DEFAULT_WEIGHT, MAX_LORAS, MAX_WEIGHT
 from media_server.comfy.workflows import DEFAULT_MODEL, EDIT_MODEL, MAX_REFERENCES
 from media_server.container import Container
 from media_server.core.errors import ServiceError
 
 
 MEDIA_TYPES = {".jpg": "image/jpeg", ".webp": "image/webp"}
+
+
+class LoraSpec(BaseModel):
+    name: str                              # file name from GET /v1/loras
+    weight: float = DEFAULT_WEIGHT         # 0..2, checked by the service (422)
+
+
+class PurgeRequest(BaseModel):
+    kind: str = "generated"                # generated | uploads | all
+    older_than_s: Optional[int] = None
+    confirm: bool = False                  # must be true, a purge cannot be undone
 
 
 class ImageRequest(BaseModel):
@@ -25,6 +37,7 @@ class ImageRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None            # guidance for FLUX, CFG for SDXL
     negative_prompt: Optional[str] = None  # SDXL only
+    loras: Optional[list[LoraSpec]] = None  # SDXL only, up to MAX_LORAS
 
 
 def create_router(c: Container) -> APIRouter:
@@ -33,6 +46,7 @@ def create_router(c: Container) -> APIRouter:
     @router.post("/v1/images/generations")
     async def image_generations(req: ImageRequest, request: Request):
         """Text to image: `flux` (default), `juggernaut` or `realvis`."""
+        files.prune_generated(c.settings.out_dir, c.settings.image_retention_days)
         job = ImageJob(**req.model_dump())
         return await c.images.generate(job, request.client.host if request.client else "?", str(request.base_url))
 
@@ -79,9 +93,30 @@ def create_router(c: Container) -> APIRouter:
     def image_file(name: str):
         out = c.settings.out_dir
         uploads.prune(out)
+        files.prune_generated(out, c.settings.image_retention_days)
         path = (out / name).resolve()
         if path.parent != out.resolve() or not path.is_file():
             raise HTTPException(status_code=404, detail="not found")
         return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix, "image/png"))
+
+    @router.delete("/v1/images/files/{name}", status_code=204)
+    def delete_image(name: str):
+        """Deletes one generated or uploaded image (400 invalid name, 404 unknown)."""
+        files.delete(c.settings.out_dir, name)
+        return Response(status_code=204)
+
+    @router.post("/v1/images/purge")
+    def purge_images(req: PurgeRequest):
+        """Bulk delete: `kind` generated | uploads | all, optionally only files older than `older_than_s`.
+        Needs `confirm: true`."""
+        if not req.confirm:
+            raise ServiceError(422, "set confirm to true: deleted images cannot be restored")
+        names = files.purge(c.settings.out_dir, req.kind, req.older_than_s)
+        return {"deleted": len(names), "names": names}
+
+    @router.get("/v1/loras")
+    def list_loras():
+        """LoRA files installed in ComfyUI/models/loras (`.safetensors`); `base_model` is read from the file when it says."""
+        return {"object": "list", "data": c.images.loras.list(), "max_per_request": MAX_LORAS, "max_weight": MAX_WEIGHT}
 
     return router

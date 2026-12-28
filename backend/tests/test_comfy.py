@@ -1,6 +1,7 @@
 """Offline tests of the ComfyUI client (mocked HTTP) and the image service (fake ComfyUI): no GPU needed."""
 import base64
 import json
+import os
 import sys
 import tempfile
 import time
@@ -13,8 +14,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import httpx
 
+from media_server.comfy import files
 from media_server.comfy.client import ComfyClient
 from media_server.comfy.images import ImageJob, ImageService, parse_size
+from media_server.comfy.loras import LoraCatalog
 from media_server.comfy.workflows import ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
@@ -216,7 +219,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.settings = Settings(root=Path(tmp.name))
+        self.settings = Settings(root=Path(tmp.name), comfy_dir=Path(tmp.name) / "comfy")
         self.settings.ensure_dirs()
         self.bus, self.events = EventBus(), []
         self.bus.subscribe(IMAGE, self.events.append)
@@ -313,6 +316,71 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cm.exception.status, 400)
         self.assertEqual(self.comfy.started, 0)
 
+    # --- LoRA (#30) ---
+
+    def install_loras(self, *names):
+        folder = self.settings.loras_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in names:
+            (folder / n).write_bytes(b"x")
+
+    async def test_without_loras_the_sdxl_graph_is_unchanged(self):
+        await self.service().generate(self.job(model="juggernaut"), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(set(wf), {"1", "2", "3", "4", "5", "6", "7"})
+        self.assertEqual(wf["5"]["inputs"]["model"], ["1", 0])
+
+    async def test_loras_are_chained_after_the_checkpoint(self):
+        self.install_loras("a.safetensors", "b.safetensors")
+        r = await self.service().generate(self.job(model="realvis", loras=[{"name": "a.safetensors"},
+                                                                         {"name": "b.safetensors", "weight": 1.5}]),
+                                          "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(r["model"], "realvis")
+        self.assertEqual(wf["10"]["inputs"], {"model": ["1", 0], "clip": ["1", 1], "lora_name": "a.safetensors",
+                                              "strength_model": 0.8, "strength_clip": 0.8})
+        self.assertEqual((wf["11"]["inputs"]["model"], wf["11"]["inputs"]["clip"], wf["11"]["inputs"]["strength_model"]),
+                         (["10", 0], ["10", 1], 1.5))
+        self.assertEqual((wf["5"]["inputs"]["model"], wf["2"]["inputs"]["clip"], wf["3"]["inputs"]["clip"]),
+                         (["11", 0], ["11", 1], ["11", 1]))
+        self.assertEqual(self.events[0].entry["loras"],
+                         [{"name": "a.safetensors", "weight": 0.8}, {"name": "b.safetensors", "weight": 1.5}])
+
+    async def test_bad_loras_are_422_before_any_work(self):
+        self.install_loras("a.safetensors", "b.safetensors", "c.safetensors", "d.safetensors")
+        svc = self.service()
+        ok = {"name": "a.safetensors"}
+        for loras in ([{"name": "nope.safetensors"}], [{"name": "../a.safetensors"}], [{"name": "/etc/passwd"}],
+                      [{"name": "a.safetensors", "weight": 2.5}], [{"name": "a.safetensors", "weight": -1}],
+                      [{"name": f"{x}.safetensors"} for x in "abcd"], [{"weight": 1}], [ok] * 4):
+            with self.assertRaises(ServiceError, msg=loras) as cm:
+                await svc.generate(self.job(model="juggernaut", loras=loras), "c", "http://h/")
+            self.assertEqual(cm.exception.status, 422, loras)
+        self.assertEqual((self.comfy.started, self.events), (0, []))
+
+    async def test_loras_are_refused_for_flux_unknown_models_and_edits(self):
+        self.install_loras("a.safetensors")
+        svc = self.service()
+        for bad in (self.job(loras=[{"name": "a.safetensors"}]), self.job(model="dall-e-3", loras=[{"name": "a.safetensors"}]),
+                    self.job(images=[b"\x89PNG\r\n\x1a\n"], loras=[{"name": "a.safetensors"}])):
+            with self.assertRaises(ServiceError) as cm:
+                await svc.generate(bad, "c", "http://h/")
+            self.assertEqual(cm.exception.status, 422)
+        self.assertEqual(self.comfy.started, 0)
+
+    def test_catalog_lists_only_safetensors_and_reads_the_base_model(self):
+        self.install_loras("b.safetensors", "a.safetensors", "notes.txt", "x.ckpt")
+        header = json.dumps({"__metadata__": {"ss_base_model_version": "sd_v1"}}).encode()
+        (self.settings.loras_dir / "sd15.safetensors").write_bytes(len(header).to_bytes(8, "little") + header)
+        (self.settings.loras_dir / "sub").mkdir()
+        cat = LoraCatalog(self.settings.loras_dir)
+        self.assertEqual([(m["id"], m["base_model"]) for m in cat.list()],
+                         [("a.safetensors", None), ("b.safetensors", None), ("sd15.safetensors", "sd_v1")])
+        with self.assertRaises(ServiceError) as cm:             # trained for another base model: never applied silently
+            cat.resolve([{"name": "sd15.safetensors"}])
+        self.assertEqual(cm.exception.status, 422)
+        self.assertEqual(LoraCatalog(self.settings.root / "missing").list(), [])
+
     # --- flux parameters (#31) ---
 
     async def test_flux_steps_and_cfg_reach_the_workflow_and_the_log(self):
@@ -354,6 +422,52 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, [])
 
 
+class ImageFilesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+
+    def touch(self, name, age_s=0):
+        p = self.out / name
+        p.write_bytes(b"x")
+        os.utime(p, (time.time() - age_s,) * 2)
+
+    def test_purge_scopes_and_age(self):
+        for name, age in (("new.png", 0), ("old.png", 5000), ("upload_a.jpg", 0), ("upload_b.png", 5000), ("note.txt", 5000)):
+            self.touch(name, age)
+        self.assertEqual(files.purge(self.out, "generated", 1000), ["old.png"])
+        self.assertEqual(files.purge(self.out, "uploads"), ["upload_a.jpg", "upload_b.png"])
+        self.assertEqual(files.purge(self.out, "all"), ["new.png"])
+        self.assertEqual([p.name for p in self.out.iterdir()], ["note.txt"])     # not an image: never touched
+
+    def test_check_name_accepts_only_plain_image_names(self):
+        for bad in ("", ".", "..", "../a.png", "/etc/passwd", "a/b.png", "a\\b.png", ".a.png", "a.txt", "a\0.png"):
+            with self.assertRaises(ServiceError, msg=bad) as cm:
+                files.check_name(bad)
+            self.assertEqual(cm.exception.status, 400)
+        self.assertEqual(files.check_name("1700_ab12.png"), "1700_ab12.png")
+
+    def test_purge_rejects_bad_arguments(self):
+        for kind, age in (("everything", None), ("all", -1)):
+            with self.assertRaises(ServiceError) as cm:
+                files.purge(self.out, kind, age)
+            self.assertEqual(cm.exception.status, 422)
+
+    def test_retention_only_removes_old_generated_images(self):
+        for name, age in (("old.png", 3 * 86400), ("new.png", 0), ("upload_a.png", 3 * 86400)):
+            self.touch(name, age)
+        files.prune_generated(self.out, 0)
+        self.assertEqual(len(list(self.out.iterdir())), 3)         # 0 = keep forever
+        files.prune_generated(self.out, 2)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["new.png", "upload_a.png"])
+
+    def test_annotate_flags_entries_whose_files_are_gone(self):
+        self.touch("here.png")
+        entries = [{"files": ["here.png", "gone.png"]}, {"files": ["here.png"]}, {"ok": False}]
+        out = files.annotate(entries, self.out)
+        self.assertEqual(out[0], {"files": ["here.png"], "deleted": ["gone.png"]})
+        self.assertEqual(out[1:], entries[1:])
 
 
 if __name__ == "__main__":

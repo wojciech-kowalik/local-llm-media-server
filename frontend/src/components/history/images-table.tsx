@@ -4,6 +4,8 @@ import type { ImageEntry } from "@/api/types"
 import { useImages } from "@/hooks/use-history"
 import { formatTime } from "@/lib/format"
 import { CopyButton } from "./copy-button"
+import { DeleteAllImages } from "./delete-all-images"
+import { DeleteImageButton } from "./delete-image-button"
 import { HistoryToolbar } from "./history-toolbar"
 import { OpenImageButton } from "./open-image-button"
 
@@ -17,7 +19,7 @@ const params = (e: ImageEntry) => (e.steps != null || e.cfg != null ? `\nsteps $
 export function ImagesTable() {
   const [limit, setLimit] = useState(50)
   const [filter, setFilter] = useState("")
-  const { data = [], loading } = useImages(limit)
+  const { data = [], loading, refresh } = useImages(limit)
 
   const f = filter.toLowerCase()
   const rows = data.filter((e) => !f || (e.prompt || "").toLowerCase().includes(f) || (e.model || "").toLowerCase().includes(f))
@@ -25,7 +27,8 @@ export function ImagesTable() {
   return (
     <>
       <HistoryToolbar info={`${rows.length} of ${data.length} shown`} placeholder="search prompt or model"
-                      filter={filter} onFilter={setFilter} limit={limit} onLimit={setLimit} />
+                      filter={filter} onFilter={setFilter} limit={limit} onLimit={setLimit}
+                      actions={<DeleteAllImages onDeleted={refresh} />} />
       <Table className="max-md:block md:table-fixed">
         <TableHeader className="max-md:hidden">
           <TableRow>
@@ -45,11 +48,18 @@ export function ImagesTable() {
               <TableCell data-label="Took: " className={META}>{e.took_s != null ? `${e.took_s} s` : "-"}</TableCell>
               <TableCell className={`whitespace-pre-wrap break-words ${CELL} ${e.ok ? "" : "text-destructive"}`}>
                 {e.ok ? e.prompt : `${e.prompt}\nError: ${e.error}`}
+                {e.loras?.length ? `\nLoRA: ${e.loras.map((l) => `${l.name} x${l.weight}`).join(", ")}` : ""}
               </TableCell>
               <TableCell className="max-md:block max-md:px-0 max-md:py-0.5">
                 <div className="flex flex-wrap gap-1">
                   <CopyButton text={e.prompt} />
-                  {(e.files ?? []).map((name) => <OpenImageButton key={name} name={name} />)}
+                  {(e.files ?? []).map((name) => (
+                    <span key={name} className="inline-flex gap-1">
+                      <OpenImageButton name={name} />
+                      <DeleteImageButton name={name} onDeleted={refresh} />
+                    </span>
+                  ))}
+                  {e.deleted?.length ? <span className="self-center text-xs text-muted-foreground">{e.deleted.length} deleted</span> : null}
                 </div>
               </TableCell>
             </TableRow>

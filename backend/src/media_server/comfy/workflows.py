@@ -17,8 +17,8 @@ MAX_REFERENCES = 3
 # What each image model can do; served by /v1/models
 MODEL_INFO = {
     "flux": {"description": "FLUX.1-dev: text to image, best quality, good with text", "capabilities": ["image_generation"]},
-    "juggernaut": {"description": "Juggernaut XL: fast general purpose text to image", "capabilities": ["image_generation", "negative_prompt"]},
-    "realvis": {"description": "RealVisXL: fast photorealistic text to image", "capabilities": ["image_generation", "negative_prompt"]},
+    "juggernaut": {"description": "Juggernaut XL: fast general purpose text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
+    "realvis": {"description": "RealVisXL: fast photorealistic text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
     EDIT_MODEL: {"description": f"Qwen-Image-Edit 2511: new image from 1-{MAX_REFERENCES} reference images, keeping faces, "
                                 "characters and objects", "capabilities": ["image_edit", "reference_images"]},
 }
@@ -34,6 +34,7 @@ class ImageParams:
     cfg: Optional[float] = None
     negative_prompt: Optional[str] = None
     references: tuple[str, ...] = ()     # ComfyUI input file names (editing only); width/height 0 = follow the first one
+    loras: tuple[tuple[str, float], ...] = ()     # (file name, weight), SDXL only
 
 
 class WorkflowBuilder(ABC):
@@ -86,6 +87,15 @@ class SdxlWorkflow(TemplateWorkflow):
         wf["4"]["inputs"].update(width=p.width, height=p.height)
         wf["5"]["inputs"].update(seed=p.seed, steps=p.steps or self.default_steps, cfg=p.cfg or self.default_cfg)
         wf["7"]["inputs"]["filename_prefix"] = f"media/{self._model}"
+        model, clip = ["1", 0], ["1", 1]
+        for i, (name, weight) in enumerate(p.loras):      # chain of LoraLoader nodes after the checkpoint
+            node = str(10 + i)
+            wf[node] = {"class_type": "LoraLoader", "inputs": {"model": model, "clip": clip, "lora_name": name,
+                                                                "strength_model": weight, "strength_clip": weight}}
+            model, clip = [node, 0], [node, 1]
+        if p.loras:
+            wf["2"]["inputs"]["clip"] = wf["3"]["inputs"]["clip"] = clip
+            wf["5"]["inputs"]["model"] = model
         return wf
 
 
