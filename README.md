@@ -97,6 +97,7 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | POST | `/v1/images/edits` | new image from 1-3 reference images (multipart) |
 | POST | `/v1/images/uploads` | store a reference image (multipart `file`) for 24 h, returns `{"url", "expires_in_s"}`; at most 100 are kept |
 | GET | `/v1/images/files/{name}` | download an image made with `response_format=url` |
+| GET | `/v1/loras` | LoRA files (`.safetensors`) in `ComfyUI/models/loras`, with `base_model` when the file says it |
 | GET | `/v1/models` | `whisper-1`, `large-v3`, `flux`, `juggernaut`, `realvis`, `qwen-edit`, each with `description` and `capabilities` |
 | GET | `/status` | uptime, busy, counters, Whisper/ComfyUI state, `gpu` and `gpus`, `system` (CPU name, threads, load; RAM; read from `/proc`) |
 | GET | `/logs/whisper?n=50`, `/logs/images?n=50` | recent requests (newest first, max 200 and 20 KB per response, restored from the log files after a restart) |
@@ -115,9 +116,9 @@ curl -s http://localhost:8780/v1/audio/transcriptions -H "Authorization: Bearer 
 
 **Images** fields: `prompt` (required), `model` (`flux` default | `juggernaut` | `realvis`; unknown names fall back to `flux`), `n` 1-4,
 `size` `WxH` (256-2048, default 1024x1024), `response_format` `b64_json` (default) | `url`. Extensions (pass via `extra_body` in the `openai` library):
-`seed`, `steps` (1-150; 20 flux / 28 SDXL), `cfg` (above 0, max 30; 3.5 / 5.0), `negative_prompt` (SDXL only). Response: `{"created", "model", "data": [{"b64_json" | "url", "seed"}]}`.
-The history (`/logs/images`) records the `steps` and `cfg` that really ran.
-Errors: `400` bad parameters, `422` missing prompt, `502` ComfyUI crashed, `503` queue full, `504` timeout. On an RTX 3060 SDXL takes about 20 s and FLUX and `qwen-edit` about 60 s per image (+15 s if ComfyUI must start).
+`seed`, `steps` (1-150; 20 flux / 28 SDXL), `cfg` (above 0, max 30; 3.5 / 5.0), `negative_prompt` (SDXL only), `loras` (SDXL only: `[{"name": "x.safetensors", "weight": 0.8}]`, max 3, weight 0-2, names from `GET /v1/loras`; an unknown name, bad weight, a LoRA trained for another base model, or `loras` with flux/edits is `422`). Response: `{"created", "model", "data": [{"b64_json" | "url", "seed"}]}`.
+The history (`/logs/images`) records the `steps` and `cfg` that really ran and the `loras` used; LoRA files go to `ComfyUI/models/loras/` and are not part of this repo.
+Errors: `400` bad parameters, `422` missing prompt or bad `loras`, `502` ComfyUI crashed, `503` queue full, `504` timeout. On an RTX 3060 SDXL takes about 20 s and FLUX and `qwen-edit` about 60 s per image (+15 s if ComfyUI must start).
 
 **Edits** (keep a face, character or object from reference photos) use Qwen-Image-Edit 2511 (`qwen-edit`; any other `model` name maps to it). Multipart fields: `image` (1-3 files, PNG/JPEG/WEBP, repeat the field or send `image[]`), `prompt` (what to change; with several images call them "image 1", "image 2"), `size` (`auto` default = aspect ratio of the first image at about 1 MP, or `WxH`), `n`, `response_format`, `seed`, `steps` (4), `cfg` (1.0). `mask` is not supported. Uploaded images are deleted from ComfyUI after the request; results are kept like other generated images.
 

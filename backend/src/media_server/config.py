@@ -77,6 +77,10 @@ class Settings:
         return self.root / "output"
 
     @property
+    def loras_dir(self) -> Path:
+        return self.comfy_dir / "models" / "loras"
+
+    @property
     def frontend_dir(self) -> Path:
         """Static build of the web UI (frontend/dist); the server serves it at / when present."""
         return Path(os.environ.get("FRONTEND_DIR", self.root.parent / "frontend" / "dist"))

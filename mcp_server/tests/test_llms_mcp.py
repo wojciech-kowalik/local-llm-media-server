@@ -145,6 +145,21 @@ class McpToolTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "queue full.*30"):
             llms_mcp.unload_models()
 
+    def test_generate_image_passes_loras_only_when_given(self):
+        llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": True}}))
+        asyncio.run(llms_mcp.generate_image("fox", FakeContext(), model="juggernaut"))
+        asyncio.run(llms_mcp.generate_image("fox", FakeContext(), model="juggernaut",
+                                            loras=[{"name": "a.safetensors", "weight": 1.2}]))
+        bodies = [json.loads(r.content) for r in self.requests if r.url.path == "/v1/images/generations"]
+        self.assertNotIn("loras", bodies[0])
+        self.assertEqual(bodies[1]["loras"], [{"name": "a.safetensors", "weight": 1.2}])
+
+    def test_list_loras(self):
+        self.reply = httpx.Response(200, json={"object": "list", "data": [{"id": "a.safetensors", "base_model": None, "size_mb": 1.0}],
+                                               "max_per_request": 3, "max_weight": 2.0})
+        out = json.loads(llms_mcp.list_loras())
+        self.assertEqual((self.requests[0].url.path, out["loras"][0]["id"], out["max_per_request"]), ("/v1/loras", "a.safetensors", 3))
+
     def test_list_models_and_unload(self):
         self.reply = httpx.Response(200, json={"data": [{"id": "flux"}]})
         self.assertEqual(json.loads(llms_mcp.list_models()), ["flux"])

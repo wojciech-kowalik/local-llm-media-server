@@ -5,8 +5,9 @@ import uuid
 from dataclasses import dataclass
 from typing import Optional
 
+from media_server.comfy.loras import LoraCatalog
 from media_server.comfy.service import ComfyService
-from media_server.comfy.workflows import EDIT_MODEL, MAX_REFERENCES, ImageParams, WorkflowFactory
+from media_server.comfy.workflows import EDIT_MODEL, MAX_REFERENCES, SDXL_CHECKPOINTS, ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
 from media_server.core.events import IMAGE, EventBus, RequestFinished
@@ -25,6 +26,7 @@ class ImageJob:
     cfg: Optional[float] = None
     negative_prompt: Optional[str] = None
     images: Optional[list[bytes]] = None    # reference images: set = edit request
+    loras: Optional[list[dict]] = None      # [{name, weight}], SDXL models only
 
 
 def image_suffix(data: bytes) -> str:
@@ -52,8 +54,10 @@ MAX_CFG = 30.0
 
 
 class ImageService:
-    def __init__(self, s: Settings, comfy: ComfyService, workflows: WorkflowFactory, gpu: GpuCoordinator, bus: EventBus):
+    def __init__(self, s: Settings, comfy: ComfyService, workflows: WorkflowFactory, gpu: GpuCoordinator, bus: EventBus,
+                 loras: Optional[LoraCatalog] = None):
         self._s, self._comfy, self._workflows, self._gpu, self._bus = s, comfy, workflows, gpu, bus
+        self.loras = loras or LoraCatalog(s.loras_dir)
 
     def validate(self, job: ImageJob) -> tuple[int, int]:
         if not 1 <= job.n <= 4:
@@ -62,6 +66,8 @@ class ImageService:
             raise ServiceError(400, f"steps must be between 1 and {MAX_STEPS}")
         if job.cfg is not None and not 0 < job.cfg <= MAX_CFG:
             raise ServiceError(400, f"cfg must be above 0 and at most {MAX_CFG}")
+        if job.loras and (job.images is not None or self._workflows.resolve(job.model) not in SDXL_CHECKPOINTS):
+            raise ServiceError(422, "loras are supported by the SDXL models only (juggernaut, realvis)")
         if job.response_format not in ("b64_json", "url"):
             raise ServiceError(400, "response_format must be b64_json or url")
         if job.images is None:
@@ -76,6 +82,7 @@ class ImageService:
 
     async def generate(self, job: ImageJob, client: str, base_url: str) -> dict:
         w, h = self.validate(job)
+        loras = self.loras.resolve(job.loras) if job.loras else ()
         edit = job.images is not None
         model = EDIT_MODEL if edit else self._workflows.resolve(job.model)     # edits have one model, e.g. "gpt-image-1" -> it
         builder = self._workflows.editor if edit else self._workflows.create(model)
@@ -86,6 +93,8 @@ class ImageService:
                 "n": job.n, "seed": seed0}
         if edit:
             base["refs"] = len(job.images)
+        if loras:
+            base["loras"] = [{"name": name, "weight": weight} for name, weight in loras]
         references: list[str] = []
         try:
             async with self._gpu.use(self._comfy):
@@ -95,7 +104,7 @@ class ImageService:
                     references.append(await self._comfy.client.upload(image, name))
                 for i in range(job.n):
                     params = ImageParams(job.prompt, seed0 + i, w, h, job.steps, job.cfg, job.negative_prompt,
-                                         tuple(references))
+                                         tuple(references), loras)
                     png = await self._comfy.client.generate(builder.build(params))
                     if job.response_format == "url":
                         name = f"{int(time.time())}_{uuid.uuid4().hex[:8]}.png"

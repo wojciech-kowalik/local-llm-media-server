@@ -123,7 +123,7 @@ class ApiTestBase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.settings = Settings(root=Path(self._tmp.name), api_key=self.API_KEY, max_upload_mb=self.MAX_UPLOAD_MB,
+        self.settings = Settings(root=Path(self._tmp.name), comfy_dir=Path(self._tmp.name) / "comfy", api_key=self.API_KEY, max_upload_mb=self.MAX_UPLOAD_MB,
                                  host="127.0.0.1")
         self.settings.ensure_dirs()
         self.app = create_app(self.settings)
@@ -201,6 +201,7 @@ class AuthTests(ApiTestBase):
 
     def test_transcription_and_image_endpoints_are_protected(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={"prompt": "x"}).status_code, 401)
+        self.assertEqual(self.client.get("/v1/loras").status_code, 401)
         files = {"file": ("a.wav", b"123", "audio/wav")}
         self.assertEqual(self.client.post("/v1/audio/transcriptions", files=files).status_code, 401)
 
@@ -283,6 +284,36 @@ class ImageApiTests(ApiTestBase):
             r = self.client.get(f"/v1/images/files/{p}")
             self.assertEqual(r.status_code, 404, p)
             self.assertNotIn("top secret", r.text)
+
+    def test_lists_only_safetensors_loras(self):
+        self.assertEqual(self.client.get("/v1/loras").json()["data"], [])
+        folder = self.settings.loras_dir
+        folder.mkdir(parents=True)
+        for n in ("b.safetensors", "a.safetensors", "x.ckpt", "readme.txt"):
+            (folder / n).write_bytes(b"x")
+        data = self.client.get("/v1/loras").json()
+        self.assertEqual([m["id"] for m in data["data"]], ["a.safetensors", "b.safetensors"])
+        self.assertEqual((data["max_per_request"], data["max_weight"]), (3, 2.0))
+
+    def test_generation_with_loras_reaches_the_service_and_bad_ones_are_422(self):
+        self.settings.loras_dir.mkdir(parents=True)
+        (self.settings.loras_dir / "a.safetensors").write_bytes(b"x")
+        seen = []
+
+        async def generate(job, client, base):
+            seen.append(job.loras)
+            return {"data": []}
+        real = self.c.images.generate
+        self.c.images.generate = generate
+        r = self.client.post("/v1/images/generations", json={"prompt": "x", "model": "juggernaut",
+                                                             "loras": [{"name": "a.safetensors"}]})
+        self.assertEqual((r.status_code, seen), (200, [[{"name": "a.safetensors", "weight": 0.8}]]))
+        self.c.images.generate = real
+        for loras in ([{"name": "../a.safetensors"}], [{"name": "a.safetensors", "weight": 5}]):
+            r = self.client.post("/v1/images/generations", json={"prompt": "x", "model": "juggernaut", "loras": loras})
+            self.assertEqual(r.status_code, 422, loras)
+        r = self.client.post("/v1/images/generations", json={"prompt": "x", "loras": [{"name": "a.safetensors"}]})
+        self.assertEqual(r.status_code, 422)          # flux
 
     def test_prompt_is_required(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={}).status_code, 422)

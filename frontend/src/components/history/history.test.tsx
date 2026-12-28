@@ -128,10 +128,11 @@ describe("ImagesTable", () => {
     expect(screen.getAllByRole("button", { name: "Open" })).toHaveLength(2)
   })
 
-  it("shows the steps and cfg of a request", () => {
-    images = [img({ steps: 28, cfg: 5 })]
+  it("shows the steps, cfg and LoRAs of a request", () => {
+    images = [img({ steps: 28, cfg: 5, loras: [{ name: "detail.safetensors", weight: 0.8 }] })]
     render(<ImagesTable />)
     expect(screen.getByText(/steps 28, cfg 5/)).toBeTruthy()
+    expect(screen.getByText(/LoRA: detail.safetensors x0.8/)).toBeTruthy()
   })
 
   it("renders a failed generation with its error", () => {

@@ -15,6 +15,7 @@ import httpx
 
 from media_server.comfy.client import ComfyClient
 from media_server.comfy.images import ImageJob, ImageService, parse_size
+from media_server.comfy.loras import LoraCatalog
 from media_server.comfy.workflows import ImageParams, WorkflowFactory
 from media_server.config import Settings
 from media_server.core.errors import QueueFull, ServiceError
@@ -216,7 +217,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.settings = Settings(root=Path(tmp.name))
+        self.settings = Settings(root=Path(tmp.name), comfy_dir=Path(tmp.name) / "comfy")
         self.settings.ensure_dirs()
         self.bus, self.events = EventBus(), []
         self.bus.subscribe(IMAGE, self.events.append)
@@ -312,6 +313,71 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
                 await svc.generate(bad, "c", "http://h/")
             self.assertEqual(cm.exception.status, 400)
         self.assertEqual(self.comfy.started, 0)
+
+    # --- LoRA (#30) ---
+
+    def install_loras(self, *names):
+        folder = self.settings.loras_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in names:
+            (folder / n).write_bytes(b"x")
+
+    async def test_without_loras_the_sdxl_graph_is_unchanged(self):
+        await self.service().generate(self.job(model="juggernaut"), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(set(wf), {"1", "2", "3", "4", "5", "6", "7"})
+        self.assertEqual(wf["5"]["inputs"]["model"], ["1", 0])
+
+    async def test_loras_are_chained_after_the_checkpoint(self):
+        self.install_loras("a.safetensors", "b.safetensors")
+        r = await self.service().generate(self.job(model="realvis", loras=[{"name": "a.safetensors"},
+                                                                         {"name": "b.safetensors", "weight": 1.5}]),
+                                          "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(r["model"], "realvis")
+        self.assertEqual(wf["10"]["inputs"], {"model": ["1", 0], "clip": ["1", 1], "lora_name": "a.safetensors",
+                                              "strength_model": 0.8, "strength_clip": 0.8})
+        self.assertEqual((wf["11"]["inputs"]["model"], wf["11"]["inputs"]["clip"], wf["11"]["inputs"]["strength_model"]),
+                         (["10", 0], ["10", 1], 1.5))
+        self.assertEqual((wf["5"]["inputs"]["model"], wf["2"]["inputs"]["clip"], wf["3"]["inputs"]["clip"]),
+                         (["11", 0], ["11", 1], ["11", 1]))
+        self.assertEqual(self.events[0].entry["loras"],
+                         [{"name": "a.safetensors", "weight": 0.8}, {"name": "b.safetensors", "weight": 1.5}])
+
+    async def test_bad_loras_are_422_before_any_work(self):
+        self.install_loras("a.safetensors", "b.safetensors", "c.safetensors", "d.safetensors")
+        svc = self.service()
+        ok = {"name": "a.safetensors"}
+        for loras in ([{"name": "nope.safetensors"}], [{"name": "../a.safetensors"}], [{"name": "/etc/passwd"}],
+                      [{"name": "a.safetensors", "weight": 2.5}], [{"name": "a.safetensors", "weight": -1}],
+                      [{"name": f"{x}.safetensors"} for x in "abcd"], [{"weight": 1}], [ok] * 4):
+            with self.assertRaises(ServiceError, msg=loras) as cm:
+                await svc.generate(self.job(model="juggernaut", loras=loras), "c", "http://h/")
+            self.assertEqual(cm.exception.status, 422, loras)
+        self.assertEqual((self.comfy.started, self.events), (0, []))
+
+    async def test_loras_are_refused_for_flux_unknown_models_and_edits(self):
+        self.install_loras("a.safetensors")
+        svc = self.service()
+        for bad in (self.job(loras=[{"name": "a.safetensors"}]), self.job(model="dall-e-3", loras=[{"name": "a.safetensors"}]),
+                    self.job(images=[b"\x89PNG\r\n\x1a\n"], loras=[{"name": "a.safetensors"}])):
+            with self.assertRaises(ServiceError) as cm:
+                await svc.generate(bad, "c", "http://h/")
+            self.assertEqual(cm.exception.status, 422)
+        self.assertEqual(self.comfy.started, 0)
+
+    def test_catalog_lists_only_safetensors_and_reads_the_base_model(self):
+        self.install_loras("b.safetensors", "a.safetensors", "notes.txt", "x.ckpt")
+        header = json.dumps({"__metadata__": {"ss_base_model_version": "sd_v1"}}).encode()
+        (self.settings.loras_dir / "sd15.safetensors").write_bytes(len(header).to_bytes(8, "little") + header)
+        (self.settings.loras_dir / "sub").mkdir()
+        cat = LoraCatalog(self.settings.loras_dir)
+        self.assertEqual([(m["id"], m["base_model"]) for m in cat.list()],
+                         [("a.safetensors", None), ("b.safetensors", None), ("sd15.safetensors", "sd_v1")])
+        with self.assertRaises(ServiceError) as cm:             # trained for another base model: never applied silently
+            cat.resolve([{"name": "sd15.safetensors"}])
+        self.assertEqual(cm.exception.status, 422)
+        self.assertEqual(LoraCatalog(self.settings.root / "missing").list(), [])
 
     # --- flux parameters (#31) ---
 

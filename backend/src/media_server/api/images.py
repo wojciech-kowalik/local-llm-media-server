@@ -6,12 +6,18 @@ from pydantic import BaseModel
 
 from media_server.comfy import uploads
 from media_server.comfy.images import ImageJob
+from media_server.comfy.loras import DEFAULT_WEIGHT, MAX_LORAS, MAX_WEIGHT
 from media_server.comfy.workflows import DEFAULT_MODEL, EDIT_MODEL, MAX_REFERENCES
 from media_server.container import Container
 from media_server.core.errors import ServiceError
 
 
 MEDIA_TYPES = {".jpg": "image/jpeg", ".webp": "image/webp"}
+
+
+class LoraSpec(BaseModel):
+    name: str                              # file name from GET /v1/loras
+    weight: float = DEFAULT_WEIGHT         # 0..2, checked by the service (422)
 
 
 class ImageRequest(BaseModel):
@@ -25,6 +31,7 @@ class ImageRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None            # guidance for FLUX, CFG for SDXL
     negative_prompt: Optional[str] = None  # SDXL only
+    loras: Optional[list[LoraSpec]] = None  # SDXL only, up to MAX_LORAS
 
 
 def create_router(c: Container) -> APIRouter:
@@ -83,5 +90,10 @@ def create_router(c: Container) -> APIRouter:
         if path.parent != out.resolve() or not path.is_file():
             raise HTTPException(status_code=404, detail="not found")
         return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix, "image/png"))
+
+    @router.get("/v1/loras")
+    def list_loras():
+        """LoRA files installed in ComfyUI/models/loras (`.safetensors`); `base_model` is read from the file when it says."""
+        return {"object": "list", "data": c.images.loras.list(), "max_per_request": MAX_LORAS, "max_weight": MAX_WEIGHT}
 
     return router
