@@ -26,7 +26,7 @@ If the backend has `MEDIA_API_KEY` set, the dashboard shows a login screen and a
 BACKEND_URL=http://192.168.1.50:8780 pnpm dev      # point the dev server at another machine
 ```
 
-No GPU machine at hand? Run `backend/dev_server.py` (real API with fake engines and sample data, see "Try the dashboard without a GPU" in the root README); `pnpm dev` then works against it unchanged.
+No GPU machine at hand? Run `backend/dev_server.py` (real API with fake engines and sample data, see [docs/development.md](../docs/development.md)); `pnpm dev` then works against it unchanged.
 
 ## Layout
 
@@ -46,4 +46,4 @@ The PWA service worker is registered only in production builds and never caches 
 Tests live next to the code as `*.test.ts(x)`. Coverage excludes `components/ui/` (shadcn), `main.tsx` and test helpers.
 CI (`frontend_tests.yml`, Node 24) runs lint, build and `pnpm test:coverage`.
 
-See the [root README](../README.md) for the API the dashboard talks to.
+See [docs/api.md](../docs/api.md) for the API the dashboard talks to.

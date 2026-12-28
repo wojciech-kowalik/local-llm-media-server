@@ -5,7 +5,7 @@ Part of **LLMS** (short name for local-llm-media-server).
 FastAPI server exposing an OpenAI-compatible API: Whisper (speech-to-text, in-process `faster-whisper`) and ComfyUI
 (image generation, a managed subprocess). It also serves the built dashboard from `../frontend/dist` at `/`.
 
-The API reference and every `.env` setting are in the [root README](../README.md); this file covers working on the backend.
+The API reference is in [docs/api.md](../docs/api.md), every `.env` setting in [docs/configuration.md](../docs/configuration.md); this file covers working on the backend.
 
 ## Setup
 
