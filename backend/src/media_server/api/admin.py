@@ -3,6 +3,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from media_server.comfy import files
 from media_server.comfy.workflows import MODEL_INFO
 from media_server.container import Container
 from media_server.core.logs import LogViewer
@@ -71,7 +72,7 @@ def create_router(c: Container) -> APIRouter:
     @secured.get("/logs/images")
     def image_logs(n: int = 50):
         """Most recent image generation requests (newest first, max 200 and 20 KB; restored from logs/images.log after a restart)."""
-        return {"entries": cap_bytes(c.image_history.recent(n), newest_first=True)}
+        return {"entries": cap_bytes(files.annotate(c.image_history.recent(n), c.settings.out_dir), newest_first=True)}
 
     @secured.get("/logs/{name}/tail")
     def read_log(name: str, n: int = 200):

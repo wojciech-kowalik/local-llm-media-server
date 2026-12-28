@@ -18,7 +18,7 @@ from media_server.config import Settings
 from media_server.core.errors import ServiceError
 from media_server.core.gpu import GpuCoordinator, GpuResource
 from media_server.core.history import image_history
-from media_server.core.events import EventBus
+from media_server.core.events import IMAGE, EventBus, RequestFinished
 from media_server.whisper.engine import Segment, Transcript
 
 
@@ -201,6 +201,8 @@ class AuthTests(ApiTestBase):
 
     def test_transcription_and_image_endpoints_are_protected(self):
         self.assertEqual(self.client.post("/v1/images/generations", json={"prompt": "x"}).status_code, 401)
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 401)
+        self.assertEqual(self.client.post("/v1/images/purge", json={"confirm": True}).status_code, 401)
         self.assertEqual(self.client.get("/v1/loras").status_code, 401)
         files = {"file": ("a.wav", b"123", "audio/wav")}
         self.assertEqual(self.client.post("/v1/audio/transcriptions", files=files).status_code, 401)
@@ -284,6 +286,56 @@ class ImageApiTests(ApiTestBase):
             r = self.client.get(f"/v1/images/files/{p}")
             self.assertEqual(r.status_code, 404, p)
             self.assertNotIn("top secret", r.text)
+
+    def make(self, name, age_s=0):
+        p = self.settings.out_dir / name
+        p.write_bytes(b"\x89PNG")
+        os.utime(p, (time.time() - age_s,) * 2)
+
+    def test_delete_one_image(self):
+        self.make("a.png")
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 204)
+        self.assertEqual(self.client.get("/v1/images/files/a.png").status_code, 404)
+        self.assertEqual(self.client.delete("/v1/images/files/a.png").status_code, 404)
+
+    def test_delete_validates_the_name(self):
+        (self.settings.root / "secret.png").write_bytes(b"x")
+        (self.settings.out_dir / "notes.txt").write_text("keep")
+        for p in ("..", ".hidden.png", "notes.txt", "..%2Fsecret.png", "%2e%2e%2fsecret.png", "a%5Cb.png"):
+            self.assertIn(self.client.delete(f"/v1/images/files/{p}").status_code, (400, 404, 422), p)
+        self.assertTrue((self.settings.root / "secret.png").exists())
+        self.assertTrue((self.settings.out_dir / "notes.txt").exists())
+        self.assertEqual(self.client.delete("/v1/images/files/.hidden.png").status_code, 400)
+        self.assertEqual(self.client.delete("/v1/images/files/notes.txt").status_code, 400)
+
+    def test_purge_needs_confirm_and_respects_kind_and_age(self):
+        for name, age in (("new.png", 0), ("old.png", 5000), ("upload_a.png", 5000)):
+            self.make(name, age)
+        post = lambda **kw: self.client.post("/v1/images/purge", json=kw)
+        self.assertEqual(post(kind="all").status_code, 422)
+        self.assertEqual(post(kind="all", confirm=False).status_code, 422)
+        self.assertEqual(post(kind="bogus", confirm=True).status_code, 422)
+        self.assertEqual(len(list(self.settings.out_dir.iterdir())), 3)
+        r = post(kind="generated", older_than_s=1000, confirm=True)
+        self.assertEqual((r.status_code, r.json()), (200, {"deleted": 1, "names": ["old.png"]}))
+        self.assertEqual(post(kind="uploads", confirm=True).json()["names"], ["upload_a.png"])
+        self.assertEqual([p.name for p in self.settings.out_dir.iterdir()], ["new.png"])
+
+    def test_deleted_files_are_flagged_in_the_image_log(self):
+        self.make("a.png")
+        self.make("b.png")
+        self.c.bus.publish(RequestFinished(IMAGE, {"ok": True, "prompt": "x", "files": ["a.png", "b.png"]}))
+        self.client.delete("/v1/images/files/a.png")
+        e = self.client.get("/logs/images").json()["entries"][0]
+        self.assertEqual((e["files"], e["deleted"]), (["b.png"], ["a.png"]))
+
+    def test_retention_removes_old_generated_images_on_access(self):
+        self.settings = Settings(root=self.settings.root, comfy_dir=self.settings.comfy_dir, image_retention_days=1)
+        client = TestClient(create_app(self.settings))
+        self.make("old.png", 3 * 86400)
+        self.make("fresh.png")
+        self.assertEqual(client.get("/v1/images/files/old.png").status_code, 404)
+        self.assertEqual(client.get("/v1/images/files/fresh.png").status_code, 200)
 
     def test_lists_only_safetensors_loras(self):
         self.assertEqual(self.client.get("/v1/loras").json()["data"], [])

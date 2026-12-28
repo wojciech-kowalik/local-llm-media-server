@@ -160,6 +160,26 @@ class McpToolTests(unittest.TestCase):
         out = json.loads(llms_mcp.list_loras())
         self.assertEqual((self.requests[0].url.path, out["loras"][0]["id"], out["max_per_request"]), ("/v1/loras", "a.safetensors", 3))
 
+    def test_delete_images_reports_each_name(self):
+        def handle(request):
+            self.requests.append(request)
+            if request.url.path != "/v1/images/files/a.png":     # the server answers 404 for anything else
+                return httpx.Response(404, json={"detail": "not found"})
+            return httpx.Response(204)
+        llms_mcp._transport = httpx.MockTransport(handle)
+        out = json.loads(llms_mcp.delete_images(["a.png", "gone.png", "../x.png"]))
+        self.assertEqual(out["deleted"], ["a.png"])
+        self.assertEqual(set(out["failed"]), {"gone.png", "../x.png"})
+        self.assertTrue(all(r.method == "DELETE" for r in self.requests))
+        self.assertIn("..%2Fx.png", str(self.requests[2].url))          # a name can never add path segments
+
+    def test_purge_images_sends_confirm_and_filters(self):
+        self.reply = httpx.Response(200, json={"deleted": 2, "names": ["a.png", "b.png"]})
+        self.assertEqual(json.loads(llms_mcp.purge_images("all", 3600, True))["deleted"], 2)
+        self.assertEqual(json.loads(self.requests[0].content), {"kind": "all", "older_than_s": 3600, "confirm": True})
+        llms_mcp.purge_images()
+        self.assertEqual(json.loads(self.requests[1].content), {"kind": "generated", "confirm": False})
+
     def test_list_models_and_unload(self):
         self.reply = httpx.Response(200, json={"data": [{"id": "flux"}]})
         self.assertEqual(json.loads(llms_mcp.list_models()), ["flux"])

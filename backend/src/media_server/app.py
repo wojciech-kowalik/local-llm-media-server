@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from media_server.api import admin, audio, images
+from media_server.comfy import files
 from media_server.comfy.workflows import MAX_REFERENCES
 from media_server.config import Settings, get_settings
 from media_server.container import Container
@@ -19,6 +20,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         c.reaper.start()
+        files.prune_generated(c.settings.out_dir, c.settings.image_retention_days)
         yield
         c.reaper.stop()
         await c.comfy.evict()

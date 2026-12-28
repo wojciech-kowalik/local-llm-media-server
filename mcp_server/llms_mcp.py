@@ -18,6 +18,7 @@ import statistics
 import time
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
@@ -270,6 +271,35 @@ def list_loras() -> str:
     """
     body = _call("GET", "/v1/loras").json()
     return json.dumps({"loras": body["data"], "max_per_request": body["max_per_request"], "max_weight": body["max_weight"]})
+
+
+@mcp.tool()
+def delete_images(names: list[str]) -> str:
+    """Delete generated or uploaded images from the server by file name (the last part of an image url, e.g. 1700_ab12.png).
+
+    Cannot be undone. Returns which names were deleted and which were not found or invalid.
+    """
+    deleted, failed = [], {}
+    for name in names:
+        try:
+            _call("DELETE", f"/v1/images/files/{quote(name, safe='')}")
+            deleted.append(name)
+        except RuntimeError as e:
+            failed[name] = str(e)
+    return json.dumps({"deleted": deleted, "failed": failed})
+
+
+@mcp.tool()
+def purge_images(kind: str = "generated", older_than_s: Optional[int] = None, confirm: bool = False) -> str:
+    """Delete many images on the server at once. Cannot be undone, so ask the user first and then pass confirm=true.
+
+    kind: generated (default) | uploads (reference photos sent for editing) | all.
+    older_than_s: only files older than this many seconds (omit = every file of that kind).
+    """
+    body = {"kind": kind, "confirm": confirm}
+    if older_than_s is not None:
+        body["older_than_s"] = older_than_s
+    return json.dumps(_call("POST", "/v1/images/purge", json=body).json())
 
 
 @mcp.tool()

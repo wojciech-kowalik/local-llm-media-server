@@ -10,6 +10,8 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | `edit_image(images, prompt, size="auto", n, seed)` | new image from 1-3 reference images (keeps face / objects); each image is an http(s) url, a `data:` URI / base64, or a file path on the MCP machine; same result and progress as `generate_image` |
 | `upload_image(image?)` | without arguments returns a `curl` command that uploads a file from the agent's machine; with a url / base64 / server path uploads it. Gives a url for `edit_image`, valid 24 h |
 | `list_loras()` | LoRA files installed on the server (names for `generate_image(loras=[{"name", "weight"}])`, SDXL models only, max 3) |
+| `delete_images(names)` | deletes generated or uploaded images by file name (last part of the image url); reports what was deleted and what failed |
+| `purge_images(kind="generated", older_than_s?, confirm=false)` | bulk delete (`generated`, `uploads`, `all`); refused by the server unless `confirm=true`, so the agent asks the user first |
 | `list_models()` | model ids offered by the server |
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
