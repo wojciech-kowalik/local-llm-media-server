@@ -83,6 +83,7 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | `COMFY_DIR`, `COMFY_PORT`, `COMFY_ARGS` | ~/ComfyUI, 8189, empty | ComfyUI location, port, extra args (e.g. `--cpu`) |
 | `IMAGE_TIMEOUT` | 600 | max seconds per image |
 | `FLUX_STEPS`, `FLUX_GUIDANCE` | 20, 3.5 | FLUX steps and guidance used when a request sends no `steps` / `cfg` |
+| `IMAGE_RETENTION_DAYS` | 0 | generated images older than this many days are deleted (checked at start and on image requests); 0 = keep, uploads always expire after 24 h |
 | `MEDIA_MAX_UPLOAD_MB` | 50 | audio upload size limit; larger files get `413` (0 = unlimited) |
 | `MEDIA_MAX_QUEUE` | 5 | requests allowed to wait for the GPU; more get `503` with `Retry-After: 30` (0 = unlimited) |
 | `WHISPER_LOG_TEXT` | 1 | 0 = keep recording text out of the logs |
@@ -97,6 +98,8 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | POST | `/v1/images/edits` | new image from 1-3 reference images (multipart) |
 | POST | `/v1/images/uploads` | store a reference image (multipart `file`) for 24 h, returns `{"url", "expires_in_s"}`; at most 100 are kept |
 | GET | `/v1/images/files/{name}` | download an image made with `response_format=url` |
+| DELETE | `/v1/images/files/{name}` | delete one generated or uploaded image: `204`, `400` invalid name, `404` unknown |
+| POST | `/v1/images/purge` | bulk delete, JSON `{"kind": "generated\|uploads\|all", "older_than_s": 3600, "confirm": true}`; `422` without `confirm: true`; returns `{"deleted", "names"}` |
 | GET | `/v1/loras` | LoRA files (`.safetensors`) in `ComfyUI/models/loras`, with `base_model` when the file says it |
 | GET | `/v1/models` | `whisper-1`, `large-v3`, `flux`, `juggernaut`, `realvis`, `qwen-edit`, each with `description` and `capabilities` |
 | GET | `/status` | uptime, busy, counters, Whisper/ComfyUI state, `gpu` and `gpus`, `system` (CPU name, threads, load; RAM; read from `/proc`) |
@@ -117,7 +120,7 @@ curl -s http://localhost:8780/v1/audio/transcriptions -H "Authorization: Bearer 
 **Images** fields: `prompt` (required), `model` (`flux` default | `juggernaut` | `realvis`; unknown names fall back to `flux`), `n` 1-4,
 `size` `WxH` (256-2048, default 1024x1024), `response_format` `b64_json` (default) | `url`. Extensions (pass via `extra_body` in the `openai` library):
 `seed`, `steps` (1-150; 20 flux / 28 SDXL), `cfg` (above 0, max 30; 3.5 / 5.0), `negative_prompt` (SDXL only), `loras` (SDXL only: `[{"name": "x.safetensors", "weight": 0.8}]`, max 3, weight 0-2, names from `GET /v1/loras`; an unknown name, bad weight, a LoRA trained for another base model, or `loras` with flux/edits is `422`). Response: `{"created", "model", "data": [{"b64_json" | "url", "seed"}]}`.
-The history (`/logs/images`) records the `steps` and `cfg` that really ran and the `loras` used; LoRA files go to `ComfyUI/models/loras/` and are not part of this repo.
+The history (`/logs/images`) records the `steps` and `cfg` that really ran and the `loras` used; entries whose files were deleted list them in `deleted`. LoRA files go to `ComfyUI/models/loras/` and are not part of this repo.
 Errors: `400` bad parameters, `422` missing prompt or bad `loras`, `502` ComfyUI crashed, `503` queue full, `504` timeout. On an RTX 3060 SDXL takes about 20 s and FLUX and `qwen-edit` about 60 s per image (+15 s if ComfyUI must start).
 
 **Edits** (keep a face, character or object from reference photos) use Qwen-Image-Edit 2511 (`qwen-edit`; any other `model` name maps to it). Multipart fields: `image` (1-3 files, PNG/JPEG/WEBP, repeat the field or send `image[]`), `prompt` (what to change; with several images call them "image 1", "image 2"), `size` (`auto` default = aspect ratio of the first image at about 1 MP, or `WxH`), `n`, `response_format`, `seed`, `steps` (4), `cfg` (1.0). `mask` is not supported. Uploaded images are deleted from ComfyUI after the request; results are kept like other generated images.

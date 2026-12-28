@@ -33,6 +33,7 @@ class Settings:
     image_timeout: int = 600
     flux_steps: int = 20                   # FLUX sampler steps when a request sends none
     flux_guidance: float = 3.5             # FLUX guidance when a request sends none
+    image_retention_days: int = 0          # generated images older than this are deleted (0 = keep forever)
 
     max_upload_mb: int = 50                # audio upload size limit, bigger files get 413 (0 = unlimited)
     max_queue: int = 5                     # requests allowed to wait for the GPU; more get 503 (0 = unlimited)
@@ -58,6 +59,7 @@ class Settings:
             image_timeout=int(_env("IMAGE_TIMEOUT", str(cls.image_timeout))),
             flux_steps=int(_env("FLUX_STEPS", str(cls.flux_steps))),
             flux_guidance=float(_env("FLUX_GUIDANCE", str(cls.flux_guidance))),
+            image_retention_days=int(_env("IMAGE_RETENTION_DAYS", str(cls.image_retention_days))),
             max_upload_mb=int(_env("MEDIA_MAX_UPLOAD_MB", str(cls.max_upload_mb))),
             max_queue=int(_env("MEDIA_MAX_QUEUE", str(cls.max_queue))),
             log_max_bytes=int(_env("LOG_MAX_BYTES", str(cls.log_max_bytes))),

@@ -50,11 +50,14 @@ export interface ImageEntry {
   seed: number
   took_s?: number
   files?: string[]
+  deleted?: string[]   // files that no longer exist on the server
   steps?: number
   cfg?: number
   loras?: { name: string; weight: number }[]
   error?: string
 }
+
+export type PurgeKind = "generated" | "uploads" | "all"
 
 export type LogName = "whisper" | "server" | "comfyui"
 export type UnloadTarget = "all" | "whisper" | "comfyui" | "comfyui_stop"

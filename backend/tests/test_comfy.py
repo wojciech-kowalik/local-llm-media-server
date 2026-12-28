@@ -1,6 +1,7 @@
 """Offline tests of the ComfyUI client (mocked HTTP) and the image service (fake ComfyUI): no GPU needed."""
 import base64
 import json
+import os
 import sys
 import tempfile
 import time
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import httpx
 
+from media_server.comfy import files
 from media_server.comfy.client import ComfyClient
 from media_server.comfy.images import ImageJob, ImageService, parse_size
 from media_server.comfy.loras import LoraCatalog
@@ -420,6 +422,52 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, [])
 
 
+class ImageFilesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+
+    def touch(self, name, age_s=0):
+        p = self.out / name
+        p.write_bytes(b"x")
+        os.utime(p, (time.time() - age_s,) * 2)
+
+    def test_purge_scopes_and_age(self):
+        for name, age in (("new.png", 0), ("old.png", 5000), ("upload_a.jpg", 0), ("upload_b.png", 5000), ("note.txt", 5000)):
+            self.touch(name, age)
+        self.assertEqual(files.purge(self.out, "generated", 1000), ["old.png"])
+        self.assertEqual(files.purge(self.out, "uploads"), ["upload_a.jpg", "upload_b.png"])
+        self.assertEqual(files.purge(self.out, "all"), ["new.png"])
+        self.assertEqual([p.name for p in self.out.iterdir()], ["note.txt"])     # not an image: never touched
+
+    def test_check_name_accepts_only_plain_image_names(self):
+        for bad in ("", ".", "..", "../a.png", "/etc/passwd", "a/b.png", "a\\b.png", ".a.png", "a.txt", "a\0.png"):
+            with self.assertRaises(ServiceError, msg=bad) as cm:
+                files.check_name(bad)
+            self.assertEqual(cm.exception.status, 400)
+        self.assertEqual(files.check_name("1700_ab12.png"), "1700_ab12.png")
+
+    def test_purge_rejects_bad_arguments(self):
+        for kind, age in (("everything", None), ("all", -1)):
+            with self.assertRaises(ServiceError) as cm:
+                files.purge(self.out, kind, age)
+            self.assertEqual(cm.exception.status, 422)
+
+    def test_retention_only_removes_old_generated_images(self):
+        for name, age in (("old.png", 3 * 86400), ("new.png", 0), ("upload_a.png", 3 * 86400)):
+            self.touch(name, age)
+        files.prune_generated(self.out, 0)
+        self.assertEqual(len(list(self.out.iterdir())), 3)         # 0 = keep forever
+        files.prune_generated(self.out, 2)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["new.png", "upload_a.png"])
+
+    def test_annotate_flags_entries_whose_files_are_gone(self):
+        self.touch("here.png")
+        entries = [{"files": ["here.png", "gone.png"]}, {"files": ["here.png"]}, {"ok": False}]
+        out = files.annotate(entries, self.out)
+        self.assertEqual(out[0], {"files": ["here.png"], "deleted": ["gone.png"]})
+        self.assertEqual(out[1:], entries[1:])
 
 
 if __name__ == "__main__":
