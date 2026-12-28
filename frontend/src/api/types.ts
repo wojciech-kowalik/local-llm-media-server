@@ -52,6 +52,7 @@ export interface ImageEntry {
   files?: string[]
   steps?: number
   cfg?: number
+  loras?: { name: string; weight: number }[]
   error?: string
 }
 

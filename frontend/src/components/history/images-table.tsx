@@ -45,6 +45,7 @@ export function ImagesTable() {
               <TableCell data-label="Took: " className={META}>{e.took_s != null ? `${e.took_s} s` : "-"}</TableCell>
               <TableCell className={`whitespace-pre-wrap break-words ${CELL} ${e.ok ? "" : "text-destructive"}`}>
                 {e.ok ? e.prompt : `${e.prompt}\nError: ${e.error}`}
+                {e.loras?.length ? `\nLoRA: ${e.loras.map((l) => `${l.name} x${l.weight}`).join(", ")}` : ""}
               </TableCell>
               <TableCell className="max-md:block max-md:px-0 max-md:py-0.5">
                 <div className="flex flex-wrap gap-1">

@@ -138,7 +138,8 @@ def _save(result: dict, model: str) -> str:
 
 @mcp.tool()
 async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: str = "1024x1024", n: int = 1, seed: Optional[int] = None,
-                         steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None) -> str:
+                         steps: Optional[int] = None, cfg: Optional[float] = None, negative_prompt: Optional[str] = None,
+                         loras: Optional[list[dict]] = None) -> str:
     """Generate images; returns JSON with a download url (from the LLMS server) and the saved file path of each image, not the image data.
 
     Sends progress notifications (0-100 with a stage message) while it works; the percentage is an estimate from earlier requests.
@@ -149,9 +150,11 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
     size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
     steps / cfg: sampler steps and guidance (defaults depend on the model).
     negative_prompt: what to avoid (SDXL models only).
+    loras: up to 3 LoRA adapters for SDXL models (juggernaut, realvis) only, e.g. [{"name": "x.safetensors", "weight": 0.8}];
+        weight 0-2, default 0.8. Names come from list_loras. Flux rejects loras with an error.
     """
     body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "url"}
-    for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt)):
+    for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt), ("loras", loras)):
         if v is not None:
             body[k] = v
     return await _with_progress(ctx, model, n, size, _generate, body)
@@ -257,6 +260,16 @@ async def _with_progress(ctx: Context, model: str, n: int, size: str, work, *arg
     result = task.result()
     await ctx.report_progress(100, 100, "done")
     return result
+
+
+@mcp.tool()
+def list_loras() -> str:
+    """List the LoRA files installed on the server (use the names in generate_image's loras, SDXL models only).
+
+    Each entry has id (file name), base_model (when the file says which model it was trained for) and size_mb.
+    """
+    body = _call("GET", "/v1/loras").json()
+    return json.dumps({"loras": body["data"], "max_per_request": body["max_per_request"], "max_weight": body["max_weight"]})
 
 
 @mcp.tool()

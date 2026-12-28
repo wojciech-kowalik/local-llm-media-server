@@ -6,9 +6,10 @@ It is a thin HTTP client of the LLMS API: it runs on the agent's machine, needs 
 | Tool | What it does |
 |---|---|
 | `transcribe_audio(path, language?, prompt?, response_format="text")` | transcribes a local audio file |
-| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt)` | saves PNGs to `LLMS_OUT_DIR` and returns only a JSON with each image's download `url` and saved `path`, not the image data (keeps the agent context small); sends a progress notification every second while it works |
+| `generate_image(prompt, model="flux", size, n, seed, steps, cfg, negative_prompt, loras)` | saves PNGs to `LLMS_OUT_DIR` and returns only a JSON with each image's download `url` and saved `path`, not the image data (keeps the agent context small); sends a progress notification every second while it works |
 | `edit_image(images, prompt, size="auto", n, seed)` | new image from 1-3 reference images (keeps face / objects); each image is an http(s) url, a `data:` URI / base64, or a file path on the MCP machine; same result and progress as `generate_image` |
 | `upload_image(image?)` | without arguments returns a `curl` command that uploads a file from the agent's machine; with a url / base64 / server path uploads it. Gives a url for `edit_image`, valid 24 h |
+| `list_loras()` | LoRA files installed on the server (names for `generate_image(loras=[{"name", "weight"}])`, SDXL models only, max 3) |
 | `list_models()` | model ids offered by the server |
 | `server_status()` | busy, queue, what is loaded, GPU memory |
 | `unload_models(target="all")` | frees VRAM (`all`, `whisper`, `comfyui`, `comfyui_stop`) |
