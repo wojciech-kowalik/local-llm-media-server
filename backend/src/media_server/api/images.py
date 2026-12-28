@@ -47,7 +47,7 @@ class ImageRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None            # guidance for FLUX, CFG for SDXL
     negative_prompt: Optional[str] = None  # SDXL only
-    loras: Optional[list[LoraSpec]] = None  # SDXL only here, up to MAX_LORAS
+    loras: Optional[list[LoraSpec]] = None  # up to MAX_LORAS, names from GET /v1/loras of the model's family
 
 
 def create_router(c: Container) -> APIRouter:
@@ -127,7 +127,7 @@ def create_router(c: Container) -> APIRouter:
 
     @router.get("/v1/loras")
     def list_loras():
-        """LoRA files (`.safetensors`) in ComfyUI/models/loras/sdxl and /qwen (`family`); `base_model` is read from the file when it says."""
+        """LoRA files (`.safetensors`) in ComfyUI/models/loras/sdxl, /flux and /qwen (`family`); `base_model` is read from the file when it says."""
         return {"object": "list", "data": c.images.loras.list(), "max_per_request": MAX_LORAS, "max_weight": MAX_WEIGHT}
 
     return router

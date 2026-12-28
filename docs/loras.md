@@ -8,12 +8,12 @@ A LoRA is a small add-on file that changes how a model draws: a style, lighting,
 |---|---|---|---|
 | `juggernaut`, `realvis` | SDXL 1.0 | `loras/sdxl/` | `POST /v1/images/generations` |
 | `qwen-edit` | Qwen-Image-Edit (2511 preferred) | `loras/qwen/` | `POST /v1/images/edits` |
-| `flux` | not supported (`422`) | | |
+| `flux` (default) | FLUX.1-dev | `loras/flux/` | `POST /v1/images/generations` |
 
 ## Installing
 
-1. Download a `.safetensors` file made for that model. SD 1.5, SD3 and FLUX LoRAs do not work.
-2. Put it in `loras/sdxl/` or `loras/qwen/`. Files directly in `loras/` and in deeper subfolders are ignored.
+1. Download a `.safetensors` file made for that model. SD 1.5, SD3 and FLUX.2 LoRAs do not work.
+2. Put it in `loras/sdxl/`, `loras/flux/` or `loras/qwen/`. Files directly in `loras/` and in deeper subfolders are ignored.
 3. No restart is needed. Check the list:
 
 ```bash
@@ -75,10 +75,14 @@ These files are not part of this repo. Check the license on each page before usi
 | [sd_xl_offset_example-lora_1.0](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) | sdxl | contrast, light | | deeper blacks in dark scenes; changes the mood of bright ones |
 | [Multiple-Angles](https://huggingface.co/fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA) | qwen | camera angle | `<sks> [azimuth] [elevation] [distance]` | follows "elevated" more closely; plain `qwen-edit` also does it |
 | [Anything2Real](https://huggingface.co/lrzjason/Anything2Real) | qwen | drawing or render to photo | `change the picture 1 to realistic photograph, [description]` | a bit more contrast than plain `qwen-edit` |
+| [realism (ComfyUI version)](https://huggingface.co/XLabs-AI/flux-lora-collection), `realism_lora_comfy_converted.safetensors` | flux | more natural, muted photo look | | visible at 0.8 and 1.2; also changes the composition |
 
 To judge a LoRA, send the same request with and without it, with the same `seed`.
 
 ## Errors
 
-`422`: unknown name for that model (check `family` in `/v1/loras`), weight out of range, more than 3, a LoRA trained for another base model, or `loras` with `flux`.
+`422`: unknown name for that model (check `family` in `/v1/loras`), weight out of range, more than 3, or a LoRA trained for another base model.
 A file that does not say its base model cannot be checked: in the wrong folder it may do nothing or fail the generation.
+
+A file in a format ComfyUI does not read is **not** an error: the image is generated without it. Look for `lora key not loaded` in
+`backend/logs/comfyui.log`. This happens with the original XLabs FLUX files; use their `_comfy_converted` versions.

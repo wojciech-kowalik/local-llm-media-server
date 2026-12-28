@@ -365,7 +365,7 @@ class ImageApiTests(ApiTestBase):
             r = self.client.post("/v1/images/generations", json={"prompt": "x", "model": "juggernaut", "loras": loras})
             self.assertEqual(r.status_code, 422, loras)
         r = self.client.post("/v1/images/generations", json={"prompt": "x", "loras": [{"name": "a.safetensors"}]})
-        self.assertEqual(r.status_code, 422)          # flux
+        self.assertEqual(r.status_code, 422)          # flux does not take sdxl files
 
     def test_edit_takes_loras_as_a_json_field(self):
         seen = []
