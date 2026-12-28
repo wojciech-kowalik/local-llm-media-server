@@ -47,6 +47,9 @@ def parse_size(size: str) -> tuple[int, int]:
         raise ServiceError(400, "dimensions must be between 256 and 2048")
     return w, h
 
+MAX_STEPS = 150
+MAX_CFG = 30.0
+
 
 class ImageService:
     def __init__(self, s: Settings, comfy: ComfyService, workflows: WorkflowFactory, gpu: GpuCoordinator, bus: EventBus):
@@ -55,6 +58,10 @@ class ImageService:
     def validate(self, job: ImageJob) -> tuple[int, int]:
         if not 1 <= job.n <= 4:
             raise ServiceError(400, "n must be between 1 and 4")
+        if job.steps is not None and not 1 <= job.steps <= MAX_STEPS:
+            raise ServiceError(400, f"steps must be between 1 and {MAX_STEPS}")
+        if job.cfg is not None and not 0 < job.cfg <= MAX_CFG:
+            raise ServiceError(400, f"cfg must be above 0 and at most {MAX_CFG}")
         if job.response_format not in ("b64_json", "url"):
             raise ServiceError(400, "response_format must be b64_json or url")
         if job.images is None:
@@ -106,7 +113,9 @@ class ImageService:
         finally:
             for ref in references:      # reference photos are private: do not keep them in ComfyUI's input folder
                 (self._s.comfy_dir / "input" / ref).unlink(missing_ok=True)
-        self._bus.publish(RequestFinished(IMAGE, {**base, "ok": True, "steps": job.steps, "cfg": job.cfg,
+        self._bus.publish(RequestFinished(IMAGE, {**base, "ok": True,
+                                                  "steps": job.steps or builder.default_steps,      # what ComfyUI really ran
+                                                  "cfg": job.cfg or builder.default_cfg,
                                                   "negative_prompt": job.negative_prompt,
                                                   "took_s": round(time.time() - t0, 1), "files": files}))
         return {"created": int(time.time()), "model": model, "data": data}

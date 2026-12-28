@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import type { ImageEntry } from "@/api/types"
 import { useImages } from "@/hooks/use-history"
 import { formatTime } from "@/lib/format"
 import { CopyButton } from "./copy-button"
@@ -9,6 +10,9 @@ import { OpenImageButton } from "./open-image-button"
 // below md every row becomes a stacked card instead of a seven-column table
 const CELL = "max-md:block max-md:px-0 max-md:py-0.5 max-md:whitespace-pre-wrap"
 const META = `max-md:inline-block max-md:mr-3 max-md:py-0.5 max-md:px-0 ${"max-md:before:content-[attr(data-label)] max-md:before:text-muted-foreground"}`
+
+/** "\nsteps 20, cfg 3.5" once the entry has them (older log lines do not) */
+const params = (e: ImageEntry) => (e.steps != null || e.cfg != null ? `\nsteps ${e.steps ?? "-"}, cfg ${e.cfg ?? "-"}` : "")
 
 export function ImagesTable() {
   const [limit, setLimit] = useState(50)
@@ -37,7 +41,7 @@ export function ImagesTable() {
               <TableCell className={`whitespace-normal max-md:font-medium ${CELL}`}>{formatTime(e.ts)}</TableCell>
               <TableCell data-label="Client: " className={`text-xs ${META}`}>{e.client || "-"}</TableCell>
               <TableCell data-label="Model: " className={META}>{e.model || "-"}</TableCell>
-              <TableCell data-label="Size: " className={`text-xs whitespace-pre-wrap ${META}`}>{`${e.size || "-"}${e.n > 1 ? ` x${e.n}` : ""}${e.refs ? `, ${e.refs} ref` : ""}\nseed ${e.seed}`}</TableCell>
+              <TableCell data-label="Size: " className={`text-xs whitespace-pre-wrap ${META}`}>{`${e.size || "-"}${e.n > 1 ? ` x${e.n}` : ""}${e.refs ? `, ${e.refs} ref` : ""}\nseed ${e.seed}${params(e)}`}</TableCell>
               <TableCell data-label="Took: " className={META}>{e.took_s != null ? `${e.took_s} s` : "-"}</TableCell>
               <TableCell className={`whitespace-pre-wrap break-words ${CELL} ${e.ok ? "" : "text-destructive"}`}>
                 {e.ok ? e.prompt : `${e.prompt}\nError: ${e.error}`}

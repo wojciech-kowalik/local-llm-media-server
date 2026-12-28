@@ -128,6 +128,12 @@ describe("ImagesTable", () => {
     expect(screen.getAllByRole("button", { name: "Open" })).toHaveLength(2)
   })
 
+  it("shows the steps and cfg of a request", () => {
+    images = [img({ steps: 28, cfg: 5 })]
+    render(<ImagesTable />)
+    expect(screen.getByText(/steps 28, cfg 5/)).toBeTruthy()
+  })
+
   it("renders a failed generation with its error", () => {
     images = [img({ ok: false, error: "OOM", took_s: undefined })]
     render(<ImagesTable />)
