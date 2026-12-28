@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 import httpx
 
@@ -49,18 +49,21 @@ class ComfyClient:
             body = r.json()
             return f"{body['subfolder']}/{body['name']}"
 
-    def last_model(self):
-        """Model of the last workflow, from ComfyUI's history (None if unknown)."""
+    def last_used(self) -> tuple[Optional[str], list[dict]]:
+        """(model, loras) of the last workflow, from ComfyUI's history; (None, []) if unknown."""
         try:
             hist = httpx.get(f"{self._url}/history", params={"max_items": 1}, timeout=2).json()
-            model = None
+            model, loras = None, []
             for entry in hist.values():
                 for node in entry["prompt"][2].values():
+                    inputs = node.get("inputs", {})
                     if node["class_type"] in ("CheckpointLoaderSimple", "UnetLoaderGGUF"):
-                        model = node["inputs"].get("ckpt_name") or node["inputs"].get("unet_name")
-            return model
+                        model = inputs.get("ckpt_name") or inputs.get("unet_name")
+                    elif node["class_type"] in ("LoraLoader", "LoraLoaderModelOnly"):
+                        loras.append({"name": inputs["lora_name"], "weight": inputs["strength_model"]})
+            return model, loras
         except (httpx.HTTPError, KeyError, IndexError, ValueError):
-            return None
+            return None, []
 
     async def generate(self, workflow: dict) -> bytes:
         """Queues a workflow, waits for it and returns the first PNG."""
