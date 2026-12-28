@@ -151,8 +151,8 @@ async def generate_image(prompt: str, ctx: Context, model: str = "flux", size: s
     size: WxH, 256-2048 each. n: 1-4 images. seed: for reproducible output.
     steps / cfg: sampler steps and guidance (defaults depend on the model).
     negative_prompt: what to avoid (SDXL models only).
-    loras: up to 3 LoRA adapters for SDXL models (juggernaut, realvis) only, e.g. [{"name": "x.safetensors", "weight": 0.8}];
-        weight 0-2, default 0.8. Names come from list_loras. Flux rejects loras with an error.
+    loras: up to 3 LoRA adapters, e.g. [{"name": "x.safetensors", "weight": 0.8}]; weight 0-2, default 0.8. Names come from
+        list_loras and must match the model: family sdxl for juggernaut / realvis, family flux for flux.
     """
     body = {"prompt": prompt, "model": model, "size": size, "n": n, "response_format": "url"}
     for k, v in (("seed", seed), ("steps", steps), ("cfg", cfg), ("negative_prompt", negative_prompt), ("loras", loras)):
@@ -268,7 +268,7 @@ async def _with_progress(ctx: Context, model: str, n: int, size: str, work, *arg
 
 @mcp.tool()
 def list_loras() -> str:
-    """List the LoRA files installed on the server (family sdxl: for generate_image with juggernaut or realvis; qwen: for edit_image).
+    """List the LoRA files installed on the server (family sdxl: generate_image with juggernaut or realvis; flux: generate_image with flux; qwen: edit_image).
 
     Each entry has id (file name), family, base_model (when the file says which model it was trained for) and size_mb.
     """

@@ -368,7 +368,7 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cm.exception.status, 422, loras)
         self.assertEqual((self.comfy.started, self.events), (0, []))
 
-    async def test_loras_are_refused_for_flux_and_unknown_models_and_sdxl_files_for_edits(self):
+    async def test_sdxl_files_are_refused_for_flux_unknown_models_and_edits(self):
         self.install_loras("a.safetensors")
         svc = self.service()
         for bad in (self.job(loras=[{"name": "a.safetensors"}]), self.job(model="dall-e-3", loras=[{"name": "a.safetensors"}]),
@@ -402,6 +402,14 @@ class ImageServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wf["50"]["inputs"]["model"], ["80", 0])
         self.assertEqual(wf["6"]["inputs"]["lora_name"], f"qwen/{LIGHTNING_LORA}")
         self.assertEqual(self.events[0].entry["loras"], [{"name": "q.safetensors", "weight": 1.0}])
+
+    async def test_flux_loras_feed_the_sampler_and_the_text_encoder(self):
+        self.install_loras("f.safetensors", family="flux")
+        await self.service().generate(self.job(loras=[{"name": "f.safetensors", "weight": 1.0}]), "c", "http://h/")
+        wf = self.comfy.generated[0]
+        self.assertEqual(wf["80"]["inputs"], {"model": ["1", 0], "clip": ["2", 0], "lora_name": "flux/f.safetensors",
+                                              "strength_model": 1.0, "strength_clip": 1.0})
+        self.assertEqual((wf["8"]["inputs"]["model"], wf["4"]["inputs"]["clip"]), (["80", 0], ["80", 1]))
 
     # --- flux parameters (#31) ---
 

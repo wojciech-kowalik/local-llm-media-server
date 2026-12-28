@@ -1,4 +1,4 @@
-"""LoRA adapters in ComfyUI/models/loras/<family>/ (sdxl, qwen): listing and validation of the names a request asks for.
+"""LoRA adapters in ComfyUI/models/loras/<family>/ (sdxl, flux, qwen): listing and validation of the names a request asks for.
 The folder says which models a file is for, as many files do not say it themselves."""
 import json
 from pathlib import Path
@@ -11,8 +11,10 @@ MAX_LORAS = 3
 MAX_WEIGHT = 2.0
 DEFAULT_WEIGHT = 0.8
 SUFFIX = ".safetensors"
-SDXL, QWEN = "sdxl", "qwen"
-FAMILIES = (SDXL, QWEN)
+SDXL, FLUX, QWEN = "sdxl", "flux", "qwen"
+FAMILIES = (SDXL, FLUX, QWEN)
+# `ss_base_model_version` prefixes that prove a file was trained for another family
+OTHER_BASES = {FLUX: ("sd_", "sdxl", "qwen"), QWEN: ("sd_", "sdxl", "flux")}
 
 
 def base_model(path: Path) -> Optional[str]:
@@ -59,7 +61,7 @@ class LoraCatalog:
             if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0 <= weight <= MAX_WEIGHT:
                 raise ServiceError(422, f"lora weight must be between 0 and {MAX_WEIGHT}")
             base = base_model(installed[name])
-            wrong = base and (not base.startswith("sdxl") if family == SDXL else base.startswith(("sd_", "sdxl")))
+            wrong = base and (not base.startswith("sdxl") if family == SDXL else base.startswith(OTHER_BASES[family]))
             if wrong:
                 raise ServiceError(422, f"lora {name!r} is trained for {base}, not for {family}")
             out.append((f"{family}/{name}", float(weight)))

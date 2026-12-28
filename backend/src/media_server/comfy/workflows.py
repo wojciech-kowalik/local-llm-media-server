@@ -18,7 +18,7 @@ LIGHTNING_LORA = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 
 # What each image model can do; served by /v1/models
 MODEL_INFO = {
-    "flux": {"description": "FLUX.1-dev: text to image, best quality, good with text", "capabilities": ["image_generation"]},
+    "flux": {"description": "FLUX.1-dev: text to image, best quality, good with text", "capabilities": ["image_generation", "loras"]},
     "juggernaut": {"description": "Juggernaut XL: fast general purpose text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
     "realvis": {"description": "RealVisXL: fast photorealistic text to image", "capabilities": ["image_generation", "negative_prompt", "loras"]},
     EDIT_MODEL: {"description": f"Qwen-Image-Edit 2511: new image from 1-{MAX_REFERENCES} reference images, keeping faces, "
@@ -36,7 +36,7 @@ class ImageParams:
     cfg: Optional[float] = None
     negative_prompt: Optional[str] = None
     references: tuple[str, ...] = ()     # ComfyUI input file names (editing only); width/height 0 = follow the first one
-    loras: tuple[tuple[str, float], ...] = ()     # (path under models/loras, weight), SDXL and qwen-edit
+    loras: tuple[tuple[str, float], ...] = ()     # (path under models/loras, weight)
 
 
 class WorkflowBuilder(ABC):
@@ -71,6 +71,14 @@ class FluxWorkflow(TemplateWorkflow):
         wf["7"]["inputs"].update(width=p.width, height=p.height)
         wf["8"]["inputs"].update(seed=p.seed, steps=p.steps or self.default_steps)
         wf["10"]["inputs"]["filename_prefix"] = "media/flux"
+        model, clip = ["1", 0], ["2", 0]
+        for i, (name, weight) in enumerate(p.loras):      # chain of LoraLoader nodes after the UNet and text encoders
+            node = str(80 + i)
+            wf[node] = {"class_type": "LoraLoader", "inputs": {"model": model, "clip": clip, "lora_name": name,
+                                                                "strength_model": weight, "strength_clip": weight}}
+            model, clip = [node, 0], [node, 1]
+        if p.loras:
+            wf["4"]["inputs"]["clip"], wf["8"]["inputs"]["model"] = clip, model
         return wf
 
 
