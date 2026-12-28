@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The project is also referred to by the short name **LLMS** (local-llm-media-server); the dashboard header shows `LLMS` at every screen size.
 
-OpenAI-compatible API on one GPU machine: Whisper (speech-to-text, in-process `faster-whisper`) and ComfyUI (image generation and reference-image editing, a managed subprocess), plus a React dashboard. `README.md` has the API reference and all `.env` settings; `INSTRUCTION.md` is the end-user guide.
+OpenAI-compatible API on one GPU machine: Whisper (speech-to-text, in-process `faster-whisper`) and ComfyUI (image generation and reference-image editing, a managed subprocess), plus a React dashboard. `docs/api.md` has the API reference, `docs/configuration.md` all `.env` settings, `README.md` is the short overview; `INSTRUCTION.md` is the end-user guide.
 
 ## Commands
 

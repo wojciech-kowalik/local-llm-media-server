@@ -3,7 +3,7 @@
 Short name: **LLMS** (local-llm-media-server). The dashboard header shows `LLMS`.
 
 One server, OpenAI-compatible API: speech recognition (Whisper large-v3) and image generation (ComfyUI: FLUX, Juggernaut XL, RealVisXL) and editing from reference photos that keeps faces and objects (Qwen-Image-Edit).
-API reference and all settings: `README.md`. Hermes configuration: the Hermes agent section below.
+API reference: `docs/api.md`, all settings: `docs/configuration.md`. Hermes configuration: the Hermes agent section below.
 
 - Address: `http://192.168.5.73:8780/v1` (from this machine also `http://localhost:8780/v1`)
 - Authentication: off by default. To require a key set `MEDIA_API_KEY` in `~/local-llm-media-server/backend/.env`, restart, and send `Authorization: Bearer <key>` (add it to the `curl` examples below).
