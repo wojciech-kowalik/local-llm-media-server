@@ -55,7 +55,7 @@ class McpToolTests(unittest.TestCase):
         def handle(request):
             self.requests.append(request)
             path = request.url.path
-            if path == "/v1/images/generations":
+            if path in ("/v1/images/generations", "/v1/images/edits"):
                 return httpx.Response(200, json={"model": "flux", "data": [{"url": "http://localhost:8780/v1/images/files/a.png", "seed": 7}]})
             if path == "/v1/images/files/a.png":
                 return httpx.Response(200, content=b"\x89PNG")
@@ -153,6 +153,12 @@ class McpToolTests(unittest.TestCase):
         bodies = [json.loads(r.content) for r in self.requests if r.url.path == "/v1/images/generations"]
         self.assertNotIn("loras", bodies[0])
         self.assertEqual(bodies[1]["loras"], [{"name": "a.safetensors", "weight": 1.2}])
+
+    def test_edit_image_sends_loras_as_json(self):
+        llms_mcp._transport = httpx.MockTransport(self._image_handler({"busy": False, "comfyui": {"running": True}}))
+        asyncio.run(llms_mcp.edit_image(["data:image/png;base64,iVBORw0KGgo="], "x", FakeContext(), loras=[{"name": "q.safetensors"}]))
+        body = next(r for r in self.requests if r.url.path == "/v1/images/edits").content
+        self.assertIn(b'[{"name": "q.safetensors"}]', body)
 
     def test_list_loras(self):
         self.reply = httpx.Response(200, json={"object": "list", "data": [{"id": "a.safetensors", "base_model": None, "size_mb": 1.0}],

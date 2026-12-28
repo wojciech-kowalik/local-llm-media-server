@@ -2,7 +2,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from media_server.comfy import files, uploads
 from media_server.comfy.images import ImageJob
@@ -18,6 +18,16 @@ MEDIA_TYPES = {".jpg": "image/jpeg", ".webp": "image/webp"}
 class LoraSpec(BaseModel):
     name: str                              # file name from GET /v1/loras
     weight: float = DEFAULT_WEIGHT         # 0..2, checked by the service (422)
+
+
+def parse_loras(value: Optional[str]) -> Optional[list[dict]]:
+    """The multipart `loras` field of an edit: the same list as in generations, as a JSON string."""
+    if not value:
+        return None
+    try:
+        return [spec.model_dump() for spec in TypeAdapter(list[LoraSpec]).validate_json(value)]
+    except ValidationError:
+        raise ServiceError(422, 'loras must be a JSON list like [{"name": "x.safetensors", "weight": 0.8}]')
 
 
 class PurgeRequest(BaseModel):
@@ -37,7 +47,7 @@ class ImageRequest(BaseModel):
     steps: Optional[int] = None
     cfg: Optional[float] = None            # guidance for FLUX, CFG for SDXL
     negative_prompt: Optional[str] = None  # SDXL only
-    loras: Optional[list[LoraSpec]] = None  # SDXL only, up to MAX_LORAS
+    loras: Optional[list[LoraSpec]] = None  # SDXL only here, up to MAX_LORAS
 
 
 def create_router(c: Container) -> APIRouter:
@@ -71,6 +81,7 @@ def create_router(c: Container) -> APIRouter:
         seed: Optional[int] = Form(None),
         steps: Optional[int] = Form(None),
         cfg: Optional[float] = Form(None),
+        loras: Optional[str] = Form(None),       # JSON list, names from GET /v1/loras with family qwen
     ):
         """New image from 1-3 reference images (`qwen-edit`): keeps the face, character or objects while the prompt
         changes the scene. Send `image` (repeatable) or `image[]`; `size` is `auto` (shape of the first image) or WxH."""
@@ -80,7 +91,7 @@ def create_router(c: Container) -> APIRouter:
         if not 1 <= len(uploads) <= MAX_REFERENCES:
             raise ServiceError(400, f"send 1 to {MAX_REFERENCES} reference images")
         job = ImageJob(prompt=prompt, model=model, n=n, size=size, response_format=response_format, seed=seed,
-                       steps=steps, cfg=cfg, images=[await read_limited(u) for u in uploads])
+                       steps=steps, cfg=cfg, loras=parse_loras(loras), images=[await read_limited(u) for u in uploads])
         return await c.images.generate(job, request.client.host if request.client else "?", str(request.base_url))
 
     @router.post("/v1/images/uploads")
@@ -116,7 +127,7 @@ def create_router(c: Container) -> APIRouter:
 
     @router.get("/v1/loras")
     def list_loras():
-        """LoRA files installed in ComfyUI/models/loras (`.safetensors`); `base_model` is read from the file when it says."""
+        """LoRA files (`.safetensors`) in ComfyUI/models/loras/sdxl and /qwen (`family`); `base_model` is read from the file when it says."""
         return {"object": "list", "data": c.images.loras.list(), "max_per_request": MAX_LORAS, "max_weight": MAX_WEIGHT}
 
     return router

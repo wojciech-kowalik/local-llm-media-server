@@ -219,7 +219,7 @@ def upload_image(image: Optional[str] = None) -> str:
 
 @mcp.tool()
 async def edit_image(images: list[str], prompt: str, ctx: Context, size: str = "auto", n: int = 1,
-                     seed: Optional[int] = None) -> str:
+                     seed: Optional[int] = None, loras: Optional[list[dict]] = None) -> str:
     """Make a new image from 1-3 reference images, keeping the face, character or objects shown in them.
 
     Returns JSON like generate_image (download url and saved path of each image) and sends progress notifications.
@@ -232,6 +232,7 @@ async def edit_image(images: list[str], prompt: str, ctx: Context, size: str = "
     prompt: what to change or what scene to make, e.g. "the same woman sitting in a Paris cafe, keep her face unchanged".
         With several references call them "image 1", "image 2", "image 3".
     size: "auto" (default, aspect ratio of the first reference) or WxH, 256-2048 each. n: 1-4 images.
+    loras: up to 3 LoRA adapters of family qwen from list_loras, e.g. [{"name": "x.safetensors", "weight": 0.8}].
     """
     if not 1 <= len(images) <= 3:
         raise RuntimeError("send 1 to 3 images")
@@ -239,6 +240,8 @@ async def edit_image(images: list[str], prompt: str, ctx: Context, size: str = "
     data = {"prompt": prompt, "model": "qwen-edit", "size": size, "n": str(n), "response_format": "url"}
     if seed is not None:
         data["seed"] = str(seed)
+    if loras:
+        data["loras"] = json.dumps(loras)
     return await _with_progress(ctx, "qwen-edit", n, size, _edit, data, files)
 
 
@@ -265,9 +268,9 @@ async def _with_progress(ctx: Context, model: str, n: int, size: str, work, *arg
 
 @mcp.tool()
 def list_loras() -> str:
-    """List the LoRA files installed on the server (use the names in generate_image's loras, SDXL models only).
+    """List the LoRA files installed on the server (family sdxl: for generate_image with juggernaut or realvis; qwen: for edit_image).
 
-    Each entry has id (file name), base_model (when the file says which model it was trained for) and size_mb.
+    Each entry has id (file name), family, base_model (when the file says which model it was trained for) and size_mb.
     """
     body = _call("GET", "/v1/loras").json()
     return json.dumps({"loras": body["data"], "max_per_request": body["max_per_request"], "max_weight": body["max_weight"]})

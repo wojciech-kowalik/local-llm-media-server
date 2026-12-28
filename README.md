@@ -39,6 +39,7 @@ When the task type changes, the other side frees its VRAM. Requires ComfyUI in `
 | File | Contents |
 |---|---|
 | [docs/api.md](docs/api.md) | endpoints, request fields, errors, examples, `qwen-edit` model files |
+| [docs/loras.md](docs/loras.md) | installing and using LoRAs |
 | [docs/configuration.md](docs/configuration.md) | every `backend/.env` setting |
 | [docs/development.md](docs/development.md) | dev mode without a GPU, logs, tests |
 | [INSTRUCTION.md](INSTRUCTION.md) | user guide (start and stop, models, Hermes, troubleshooting) |
